@@ -7,6 +7,7 @@
 #include <dinput.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 
 namespace lightfeather {
@@ -272,6 +273,12 @@ bool GamepadState::WasAxisPressed(GamepadAxis axis, float threshold, float direc
 bool GamepadState::WasAxisReleased(GamepadAxis axis, float threshold, float direction) const {
     return !IsAxisDown(axis, threshold, direction)
         && PrevAxisValue(axis) * direction >= threshold;
+}
+
+float GamepadState::StickMagnitude(GamepadAxis xAxis, GamepadAxis yAxis) const {
+    const float x = AxisValue(xAxis);
+    const float y = AxisValue(yAxis);
+    return ClampUnit(std::sqrt(x * x + y * y));
 }
 
 // ------------------------------------------------------------

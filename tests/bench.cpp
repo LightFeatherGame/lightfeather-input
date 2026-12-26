@@ -212,6 +212,161 @@ int main() {
         ts.Reset();
     }
 
+    // --- v1.1.0: event timestamps, global key queries, context management ---
+    assert(std::string(kInputVersion) == "1.1.0");
+    {
+        Input e;
+        e.BeginFrame(0.25f);
+        e.OnKeyDown('A');
+        assert(e.AnyKeyDown() && e.AnyKeyPressed() && e.HeldKeyCount() == 1);
+        std::vector<InputEvent> evs;
+        e.PeekEventsInto(evs);
+        assert(evs.size() == 1 && evs[0].type == InputEvent::Type::KeyDown &&
+               std::abs(evs[0].time - 0.25f) < 0.001f);
+        e.PeekEventsInto(evs); // non-destructive: appends the same event again
+        assert(evs.size() == 2);
+        assert(e.EventCount() == 1);
+        e.BeginFrame(0.10f);
+        assert(e.AnyKeyDown() && !e.AnyKeyPressed());
+        e.OnKeyUp('A');
+        assert(!e.AnyKeyDown() && e.HeldKeyCount() == 0);
+    }
+
+    // --- v1.1.0: text limit ---
+    {
+        Input tx;
+        InputSettings s;
+        s.maxTextLength = 4;
+        tx.SetSettings(s);
+        tx.SetText(L"abcdef");
+        assert(tx.Text() == L"abcd" && tx.TextCursor() == 4);
+        tx.ClearText();
+        tx.OnChar(L'a'); tx.OnChar(L'b'); tx.OnChar(L'c'); tx.OnChar(L'd'); tx.OnChar(L'e');
+        assert(tx.Text() == L"abcd");
+        tx.MoveTextCursor(-4);
+        tx.InsertText(L"XYZ");
+        assert(tx.Text() == L"abcd"); // no room
+        tx.MoveTextCursor(1);
+        tx.OnChar(L'\b');
+        assert(tx.Text() == L"bcd");
+        tx.MoveTextCursor(-1);
+        tx.InsertText(L"XY"); // only 1 character fits
+        assert(tx.Text() == L"Xbcd");
+        tx.SetTextLimit(0);
+        tx.SetText(L"unlimited");
+        assert(tx.Text() == L"unlimited");
+    }
+
+    // --- v1.1.0: contexts, chords, sequences, action double press ---
+    {
+        Input c;
+        c.AddContext("menu").Bind(1, VK_RETURN);
+        c.AddContext("gameplay").Bind(1, 'E');
+        c.BindChord(2, { VK_SHIFT, 'S' });
+        c.BindSequence(3, { 'Q', 'Q' }, 0.5f);
+        c.PushContext("menu");
+        c.PushContext("gameplay");
+        assert(c.IsContextActive("gameplay") && c.IsContextActive("menu") &&
+               !c.IsContextActive("missing") && c.ContextStackDepth() == 3);
+        const Input& cc = c;
+        assert(cc.GetContext("gameplay") != nullptr && cc.GetContext("missing") == nullptr);
+        assert(cc.GetContext("menu")->GetChords(2).empty() &&
+               cc.GetContext("default")->GetChords(2).size() == 1);
+
+        c.BeginFrame();
+        c.OnKeyDown(VK_SHIFT);
+        c.OnKeyDown('S');
+        assert(c.IsActionDown(2) && c.ActionPressed(2));
+        c.OnKeyUp('S'); c.OnKeyUp(VK_SHIFT);
+
+        c.BeginFrame();
+        c.OnKeyDown('E');
+        assert(c.ActionPressed(1) && !c.WasActionDoublePressed(1));
+        c.OnKeyUp('E');
+        c.Tick(0.10f);
+        c.BeginFrame();
+        c.OnKeyDown('E');
+        assert(c.ActionPressed(1) && c.WasActionDoublePressed(1));
+        c.OnKeyUp('E');
+
+        c.ClearSequence(3);
+        c.BindSequence(4, { 'R', 'R' }, 0.4f);
+        c.ClearSequences();
+        assert(!c.RemoveContext("default") && !c.RemoveContext("missing"));
+        assert(c.RemoveContext("gameplay"));
+        assert(!c.IsContextActive("gameplay") && c.ContextStackDepth() == 2);
+        assert(c.ActiveContextName() == "menu");
+    }
+
+    // --- v1.1.0: binding conflicts ---
+    {
+        Input cf;
+        cf.AddContext("a").Bind(1, 'W');
+        cf.AddContext("b").Bind(2, 'W');
+        cf.AddContext("b").BindChord(3, { VK_CONTROL, 'K' });
+        cf.AddContext("a").BindChord(4, { 'K', VK_CONTROL }); // same chord, different order
+        cf.AddContext("b").BindAxis(5, GamepadAxis::LeftY, 0.5f, 1.0f);
+        cf.AddContext("a").BindAxis(6, GamepadAxis::LeftY, 0.5f, -1.0f); // opposite direction: OK
+        const auto conflicts = cf.FindBindingConflicts();
+        assert(conflicts.size() == 2);
+        assert(conflicts[0].action == 2 && conflicts[0].context == "b" &&
+               conflicts[0].binding.source == Input::Binding::Source::Key);
+        assert(conflicts[1].action == 3 && conflicts[1].context == "b" &&
+               conflicts[1].chord.size() == 2);
+    }
+
+    // --- v1.1.0: names and gamepad helpers ---
+    assert(std::string(KeyName(VK_SPACE)) == "Space");
+    assert(std::string(KeyName('A')) == "A");
+    assert(KeyName(0) != nullptr);
+    assert(std::string(MouseButtonName(MouseButton::Middle)) == "MMB");
+    assert(std::string(GamepadButtonName(GamepadButton::A)) == "A");
+    assert(std::string(GamepadAxisName(GamepadAxis::RightTrigger)) == "RightTrigger");
+    {
+        GamepadState gp;
+        gp.buttons = (uint16_t)GamepadButton::A;
+        gp.leftX = 0.6f; gp.leftY = 0.8f;
+        assert(gp.AnyButtonDown());
+        assert(std::abs(gp.LeftStickMagnitude() - 1.0f) < 0.0001f);
+        assert(gp.RightStickMagnitude() == 0.0f);
+    }
+
+    // --- v1.1.0: ThreadSafeInput new forwarders ---
+    {
+        ThreadSafeInput ts;
+        ts.WithLock([](Input& i) {
+            i.AddContext("extra").Bind(9, 'F');
+            i.PushContext("extra");
+        });
+        assert(ts.IsContextActive("extra") && ts.ContextStackDepth() == 2);
+        ts.BindChord(10, { VK_CONTROL, 'P' });
+        ts.BindSequence(11, { 'Z', 'Z' }, 0.3f);
+        ts.ClearSequence(11);
+        ts.ClearSequences();
+        ts.SetTextLimit(3);
+        assert(ts.TextLimit() == 3);
+        ts.OnChar(L'a');
+        assert(ts.Text() == L"a" && ts.TextCursor() == 1);
+        ts.MoveTextCursor(-1);
+        ts.InsertText(L"xy");
+        assert(ts.Text() == L"xya");
+        ts.DeleteTextAtCursor();
+        assert(ts.Text() == L"xy");
+        ts.BeginFrame();
+        ts.OnKeyDown('F');
+        assert(ts.AnyKeyDown() && ts.AnyKeyPressed() && ts.HeldKeyCount() == 1 &&
+               ts.ActionPressed(9));
+        assert(ts.FindBindingConflicts().empty());
+        ts.BufferAction(9, 0.5f);
+        assert(ts.WasActionBuffered(9) && ts.BufferedActionRemaining(9) > 0.0f);
+        ts.ClearActionBuffers();
+        assert(!ts.WasActionBuffered(9));
+        std::vector<InputEvent> peek;
+        ts.PeekEventsInto(peek);
+        assert(!peek.empty() && ts.EventCount() == peek.size());
+        assert(ts.RemoveContext("extra"));
+    }
+
     // --- Benchmark: 8 actions, mixed bindings ---
     Input bench;
     auto& ctx = bench.AddContext("gameplay");

@@ -1,11 +1,15 @@
 #include "lightfeather_input.h"
 #include <windows.h>
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
 namespace lightfeather {
 namespace {
+
+using input_detail::kNeverPressed;
+using input_detail::kNoPreviousPress;
 
 // --- Bindings config format ---
 constexpr const char* kBindingsHeader = "# lightfeather-input bindings v1";
@@ -17,11 +21,7 @@ constexpr const char* kSourceAxis = "axis";
 constexpr const char* kSourceChord = "chord";
 constexpr char kCommentPrefix = '#';
 
-// --- State sentinels and value ranges ---
-// Sentinel for "this input was never pressed" timestamps.
-constexpr float kNeverPressed = -1.0f;
-// Any press timestamp below 0 is the never-pressed sentinel.
-constexpr float kNoPreviousPress = 0.0f;
+// --- Value ranges ---
 // Avoid division by ~0 when a binding's threshold is at the top of the range.
 constexpr float kAxisStrengthEpsilon = 0.0001f;
 // Minimum axis deflection captured as a rebind.
@@ -112,6 +112,11 @@ const std::vector<InputContext::Binding>& InputContext::GetBindings(ActionId act
     static const std::vector<Binding> empty;
     auto it = m_bindings.find(action);
     return it == m_bindings.end() ? empty : it->second;
+}
+const std::vector<std::vector<uint32_t>>& InputContext::GetChords(ActionId action) const {
+    static const std::vector<std::vector<uint32_t>> empty;
+    auto it = m_chords.find(action);
+    return it == m_chords.end() ? empty : it->second;
 }
 
 bool InputContext::HasAction(ActionId action) const {
@@ -293,7 +298,19 @@ void Input::SetSettings(const InputSettings& s) {
     m_settings.gamepadSensitivity = (std::max)(input_detail::kMinGamepadSensitivity, m_settings.gamepadSensitivity);
     m_settings.gamepadDeadZone =
         (std::max)(input_detail::kMinDeadZone, (std::min)(m_settings.gamepadDeadZone, input_detail::kMaxDeadZone));
+    if (m_settings.maxTextLength > 0 && m_text.size() > m_settings.maxTextLength) {
+        m_text.resize(m_settings.maxTextLength);
+        if (m_textCursor > m_text.size()) m_textCursor = m_text.size();
+    }
     InvalidateActionCache();
+}
+
+void Input::SetTextLimit(size_t maxLength) {
+    m_settings.maxTextLength = maxLength;
+    if (maxLength > 0 && m_text.size() > maxLength) {
+        m_text.resize(maxLength);
+        if (m_textCursor > maxLength) m_textCursor = maxLength;
+    }
 }
 
 void Input::OnKeyDown(uint32_t vk) {
@@ -331,6 +348,26 @@ bool Input::WasRepeated(uint32_t vk, float interval) const {
     if (m_clock - m_lastRepeatTime[vk] < interval) return false;
     m_lastRepeatTime[vk] = m_clock;
     return true;
+}
+
+bool Input::AnyKeyDown() const {
+    for (int i = 0; i < KeyCount; ++i) {
+        if (m_keys[i]) return true;
+    }
+    return false;
+}
+
+bool Input::AnyKeyPressed() const {
+    for (int i = 0; i < KeyCount; ++i) {
+        if (m_keys[i] && !m_prevKeys[i]) return true;
+    }
+    return false;
+}
+
+int Input::HeldKeyCount() const {
+    int count = 0;
+    for (int i = 0; i < KeyCount; ++i) count += m_keys[i] ? 1 : 0;
+    return count;
 }
 
 void Input::OnMouseDown(int button) {
@@ -423,8 +460,10 @@ void Input::OnChar(wchar_t ch) {
     } else if (ch == kDeleteChar) {
         if (m_textCursor < m_text.size()) m_text.erase(m_textCursor, kTextEraseCount);
     } else if (ch >= kFirstPrintableChar) {
-        m_text.insert(m_textCursor, kTextEraseCount, ch);
-        ++m_textCursor;
+        if (m_settings.maxTextLength == 0 || m_text.size() < m_settings.maxTextLength) {
+            m_text.insert(m_textCursor, kTextEraseCount, ch);
+            ++m_textCursor;
+        }
     }
     PushEvent(InputEvent::Type::Char, (uint32_t)ch);
 }
@@ -443,6 +482,9 @@ void Input::ClearText() {
 
 void Input::SetText(const std::wstring& text) {
     m_text = text;
+    if (m_settings.maxTextLength > 0 && m_text.size() > m_settings.maxTextLength) {
+        m_text.resize(m_settings.maxTextLength);
+    }
     m_textCursor = m_text.size();
 }
 
@@ -456,8 +498,15 @@ void Input::DeleteTextAtCursor() {
 }
 
 void Input::InsertText(const std::wstring& text) {
-    m_text.insert(m_textCursor, text);
-    m_textCursor += text.size();
+    size_t count = text.size();
+    if (m_settings.maxTextLength > 0) {
+        const size_t room = m_text.size() < m_settings.maxTextLength
+            ? m_settings.maxTextLength - m_text.size() : 0;
+        if (count > room) count = room;
+        if (count == 0) return;
+    }
+    m_text.insert(m_textCursor, text, 0, count);
+    m_textCursor += count;
 }
 
 InputContext& Input::AddContext(const std::string& name) {
@@ -469,6 +518,26 @@ InputContext& Input::AddContext(const std::string& name) {
 InputContext* Input::GetContext(const std::string& name) {
     auto it = m_contexts.find(name);
     return it == m_contexts.end() ? nullptr : &it->second;
+}
+
+const InputContext* Input::GetContext(const std::string& name) const {
+    auto it = m_contexts.find(name);
+    return it == m_contexts.end() ? nullptr : &it->second;
+}
+
+bool Input::RemoveContext(const std::string& name) {
+    if (name == kDefaultContextName) return false; // default context is permanent
+    auto it = m_contexts.find(name);
+    if (it == m_contexts.end()) return false;
+    m_contexts.erase(it);
+    m_contextStack.erase(std::remove(m_contextStack.begin(), m_contextStack.end(), name),
+                         m_contextStack.end());
+    RebuildContextCache();
+    return true;
+}
+
+bool Input::IsContextActive(const std::string& name) const {
+    return std::find(m_contextStack.begin(), m_contextStack.end(), name) != m_contextStack.end();
 }
 
 void Input::PushContext(const std::string& name) {
@@ -527,6 +596,9 @@ void Input::Bind(ActionId action, GamepadTrigger trigger, float threshold) {
 void Input::BindAxis(ActionId action, GamepadAxis axis, float threshold, float direction) {
     AddContext(kDefaultContextName).BindAxis(action, axis, threshold, direction);
 }
+void Input::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
+    AddContext(kDefaultContextName).BindChord(action, keys);
+}
 void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); }
 
 void Input::InvalidateActionCache() const {
@@ -537,9 +609,8 @@ void Input::InvalidateActionCache() const {
 }
 
 uint8_t Input::ActionFlags(ActionId action) const {
-    for (const auto& e : m_actionCache) {
-        if (e.stamp == m_actionCacheStamp && e.id == action) return e.flags;
-    }
+    ActionCacheEntry& slot = m_actionCache[action & ActionCacheMask];
+    if (slot.stamp == m_actionCacheStamp && slot.id == action) return slot.flags;
     uint8_t flags = 0;
     if (const auto* ctx = FindContextForAction(action)) {
         if (ctx->IsActionDown(*this, action)) flags |= ToMask(ActionFlag::Down);
@@ -552,9 +623,12 @@ uint8_t Input::ActionFlags(ActionId action) const {
             break;
         }
     }
-    // Keep hold/repeat timers tied to real edges, not to the first query.
+    // Keep hold/repeat/double-press timers tied to real edges, not to the first query.
     if (flags & ToMask(ActionFlag::Pressed)) {
         m_actionDownTime[action] = m_clock;
+        const auto prev = m_actionLastPressTime.find(action);
+        m_actionPrevPressTime[action] = prev == m_actionLastPressTime.end() ? kNeverPressed : prev->second;
+        m_actionLastPressTime[action] = m_clock;
     } else if ((flags & ToMask(ActionFlag::Down)) &&
                m_actionDownTime.find(action) == m_actionDownTime.end()) {
         m_actionDownTime[action] = m_clock;
@@ -563,8 +637,6 @@ uint8_t Input::ActionFlags(ActionId action) const {
         m_actionDownTime.erase(action);
         m_actionRepeatTime.erase(action);
     }
-    ActionCacheEntry& slot = m_actionCache[m_actionCacheNext];
-    m_actionCacheNext = (m_actionCacheNext + 1) % ActionCacheSize;
     slot.id = action;
     slot.flags = flags;
     slot.stamp = m_actionCacheStamp;
@@ -613,6 +685,21 @@ void Input::BindSequence(ActionId action, const std::vector<uint32_t>& keys, flo
     InvalidateActionCache();
 }
 
+void Input::ClearSequence(ActionId action) {
+    const auto oldSize = m_sequences.size();
+    m_sequences.erase(std::remove_if(m_sequences.begin(), m_sequences.end(),
+                                     [action](const SequenceState& s) { return s.action == action; }),
+                      m_sequences.end());
+    if (m_sequences.size() != oldSize) InvalidateActionCache();
+}
+
+void Input::ClearSequences() {
+    if (!m_sequences.empty()) {
+        m_sequences.clear();
+        InvalidateActionCache();
+    }
+}
+
 void Input::UpdateSequences(uint32_t vk) {
     for (auto& s : m_sequences) {
         if (s.keys.empty()) continue;
@@ -640,6 +727,15 @@ float Input::ActionHoldTime(ActionId action) const {
     if (!IsActionDown(action)) return 0.0f; // timers are cleared by ActionFlags
     auto it = m_actionDownTime.find(action);
     return it == m_actionDownTime.end() ? 0.0f : m_clock - it->second;
+}
+
+bool Input::WasActionDoublePressed(ActionId action, float window) const {
+    if (!(ActionFlags(action) & ToMask(ActionFlag::Pressed))) return false;
+    const auto prev = m_actionPrevPressTime.find(action);
+    if (prev == m_actionPrevPressTime.end() || prev->second < kNoPreviousPress) return false;
+    const auto last = m_actionLastPressTime.find(action);
+    if (last == m_actionLastPressTime.end()) return false;
+    return (last->second - prev->second) <= window;
 }
 
 bool Input::ActionRepeated(ActionId action, float initialDelay, float repeatInterval) const {
@@ -815,6 +911,71 @@ bool Input::CaptureBinding(Binding& out) {
     return found;
 }
 
+std::vector<Input::BindingConflict> Input::FindBindingConflicts() const {
+    struct Entry {
+        std::string context;
+        ActionId action;
+        Binding binding;
+        std::vector<uint32_t> chord;
+        bool isChord;
+    };
+    std::vector<Entry> entries;
+    std::vector<std::string> contextNames;
+    contextNames.reserve(m_contexts.size());
+    for (const auto& kv : m_contexts) contextNames.push_back(kv.first);
+    std::sort(contextNames.begin(), contextNames.end());
+    for (const std::string& ctx : contextNames) {
+        const InputContext& c = m_contexts.at(ctx);
+        std::vector<ActionId> actions;
+        actions.reserve(c.m_bindings.size() + c.m_chords.size());
+        for (const auto& b : c.m_bindings) actions.push_back(b.first);
+        for (const auto& ch : c.m_chords) actions.push_back(ch.first);
+        std::sort(actions.begin(), actions.end());
+        actions.erase(std::unique(actions.begin(), actions.end()), actions.end());
+        for (ActionId action : actions) {
+            auto bit = c.m_bindings.find(action);
+            if (bit != c.m_bindings.end()) {
+                for (const auto& b : bit->second) {
+                    entries.push_back({ ctx, action, b, {}, false });
+                }
+            }
+            auto cit = c.m_chords.find(action);
+            if (cit != c.m_chords.end()) {
+                for (const auto& ch : cit->second) {
+                    entries.push_back({ ctx, action, {}, ch, true });
+                }
+            }
+        }
+    }
+
+    auto sameTrigger = [](const Entry& a, const Entry& b) {
+        if (a.isChord != b.isChord) return false;
+        if (a.isChord) {
+            if (a.chord.size() != b.chord.size()) return false;
+            std::vector<uint32_t> sa = a.chord, sb = b.chord;
+            std::sort(sa.begin(), sa.end());
+            std::sort(sb.begin(), sb.end());
+            return sa == sb;
+        }
+        if (a.binding.source != b.binding.source || a.binding.code != b.binding.code) return false;
+        if (a.binding.source == Binding::Source::Axis) {
+            return a.binding.direction == b.binding.direction;
+        }
+        return true;
+    };
+
+    std::vector<BindingConflict> out;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (sameTrigger(entries[i], entries[j])) {
+                out.push_back({ entries[i].context, entries[i].action, entries[i].binding, entries[i].chord });
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 void Input::PushEvent(InputEvent::Type type, uint32_t code, int x, int y,
                       int delta, float value) {
     // Ring buffer: no allocation; the oldest event is overwritten when full.
@@ -822,7 +983,7 @@ void Input::PushEvent(InputEvent::Type type, uint32_t code, int x, int y,
         m_eventHead = (m_eventHead + 1) % EventCapacity;
         --m_eventCount;
     }
-    m_eventBuffer[(m_eventHead + m_eventCount) % EventCapacity] = { type, code, x, y, delta, value };
+    m_eventBuffer[(m_eventHead + m_eventCount) % EventCapacity] = { type, code, x, y, delta, value, m_clock };
     ++m_eventCount;
 }
 
@@ -833,6 +994,13 @@ void Input::PollEventsInto(std::vector<InputEvent>& out) {
     }
     m_eventHead = 0;
     m_eventCount = 0;
+}
+
+void Input::PeekEventsInto(std::vector<InputEvent>& out) const {
+    out.reserve(out.size() + m_eventCount);
+    for (size_t i = 0; i < m_eventCount; ++i) {
+        out.push_back(m_eventBuffer[(m_eventHead + i) % EventCapacity]);
+    }
 }
 
 std::vector<InputEvent> Input::PollEvents() {
@@ -857,6 +1025,8 @@ void Input::Reset() {
     }
     m_actionDownTime.clear();
     m_actionRepeatTime.clear();
+    m_actionLastPressTime.clear();
+    m_actionPrevPressTime.clear();
     m_actionBuffers.clear();
     std::memset(m_mouse, 0, sizeof(m_mouse));
     std::memset(m_prevMouse, 0, sizeof(m_prevMouse));
@@ -872,7 +1042,6 @@ void Input::Reset() {
     m_eventHead = 0;
     m_eventCount = 0;
     for (auto& e : m_actionCache) e = ActionCacheEntry{};
-    m_actionCacheNext = 0;
     m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
     m_connectedMask = 0;
     m_gamepadRescan = 0.0f;
@@ -884,6 +1053,130 @@ void Input::Reset() {
     // Never leave rumble motors running (focus loss, screen changes, crashes).
     StopAllVibration();
     for (auto& gp : m_gamepads) gp = GamepadState{};
+}
+
+// ------------------------------------------------------------
+// Human-readable names (rebinding UI / debug overlays)
+// ------------------------------------------------------------
+const char* KeyName(uint32_t vk) {
+    switch (vk) {
+    case VK_BACK: return "Backspace";
+    case VK_TAB: return "Tab";
+    case VK_RETURN: return "Enter";
+    case VK_SHIFT: return "Shift";
+    case VK_CONTROL: return "Ctrl";
+    case VK_MENU: return "Alt";
+    case VK_PAUSE: return "Pause";
+    case VK_CAPITAL: return "CapsLock";
+    case VK_ESCAPE: return "Esc";
+    case VK_SPACE: return "Space";
+    case VK_PRIOR: return "PageUp";
+    case VK_NEXT: return "PageDown";
+    case VK_END: return "End";
+    case VK_HOME: return "Home";
+    case VK_LEFT: return "Left";
+    case VK_UP: return "Up";
+    case VK_RIGHT: return "Right";
+    case VK_DOWN: return "Down";
+    case VK_INSERT: return "Insert";
+    case VK_DELETE: return "Delete";
+    case VK_LWIN: return "LWin";
+    case VK_RWIN: return "RWin";
+    case VK_NUMPAD0: return "Num0";
+    case VK_NUMPAD1: return "Num1";
+    case VK_NUMPAD2: return "Num2";
+    case VK_NUMPAD3: return "Num3";
+    case VK_NUMPAD4: return "Num4";
+    case VK_NUMPAD5: return "Num5";
+    case VK_NUMPAD6: return "Num6";
+    case VK_NUMPAD7: return "Num7";
+    case VK_NUMPAD8: return "Num8";
+    case VK_NUMPAD9: return "Num9";
+    case VK_MULTIPLY: return "Num*";
+    case VK_ADD: return "Num+";
+    case VK_SUBTRACT: return "Num-";
+    case VK_DECIMAL: return "Num.";
+    case VK_DIVIDE: return "Num/";
+    case VK_F1: return "F1";
+    case VK_F2: return "F2";
+    case VK_F3: return "F3";
+    case VK_F4: return "F4";
+    case VK_F5: return "F5";
+    case VK_F6: return "F6";
+    case VK_F7: return "F7";
+    case VK_F8: return "F8";
+    case VK_F9: return "F9";
+    case VK_F10: return "F10";
+    case VK_F11: return "F11";
+    case VK_F12: return "F12";
+    case VK_LSHIFT: return "LShift";
+    case VK_RSHIFT: return "RShift";
+    case VK_LCONTROL: return "LCtrl";
+    case VK_RCONTROL: return "RCtrl";
+    case VK_LMENU: return "LAlt";
+    case VK_RMENU: return "RAlt";
+    case VK_OEM_1: return ";";
+    case VK_OEM_PLUS: return "=";
+    case VK_OEM_COMMA: return ",";
+    case VK_OEM_MINUS: return "-";
+    case VK_OEM_PERIOD: return ".";
+    case VK_OEM_2: return "/";
+    case VK_OEM_3: return "`";
+    case VK_OEM_4: return "[";
+    case VK_OEM_5: return "\\";
+    case VK_OEM_6: return "]";
+    case VK_OEM_7: return "'";
+    default: break;
+    }
+    static thread_local char single[2];
+    if (vk >= '0' && vk <= '9') { single[0] = (char)vk; single[1] = '\0'; return single; }
+    if (vk >= 'A' && vk <= 'Z') { single[0] = (char)vk; single[1] = '\0'; return single; }
+    static thread_local char unknown[16];
+    std::snprintf(unknown, sizeof(unknown), "VK_%u", vk);
+    return unknown;
+}
+
+const char* MouseButtonName(MouseButton button) {
+    switch (button) {
+    case MouseButton::Left: return "LMB";
+    case MouseButton::Right: return "RMB";
+    case MouseButton::Middle: return "MMB";
+    case MouseButton::X1: return "X1";
+    case MouseButton::X2: return "X2";
+    default: return "Unknown";
+    }
+}
+
+const char* GamepadButtonName(GamepadButton button) {
+    switch (button) {
+    case GamepadButton::DPadUp: return "DPadUp";
+    case GamepadButton::DPadDown: return "DPadDown";
+    case GamepadButton::DPadLeft: return "DPadLeft";
+    case GamepadButton::DPadRight: return "DPadRight";
+    case GamepadButton::Start: return "Start";
+    case GamepadButton::Back: return "Back";
+    case GamepadButton::LeftThumb: return "LThumb";
+    case GamepadButton::RightThumb: return "RThumb";
+    case GamepadButton::LeftShoulder: return "LB";
+    case GamepadButton::RightShoulder: return "RB";
+    case GamepadButton::A: return "A";
+    case GamepadButton::B: return "B";
+    case GamepadButton::X: return "X";
+    case GamepadButton::Y: return "Y";
+    default: return "Unknown";
+    }
+}
+
+const char* GamepadAxisName(GamepadAxis axis) {
+    switch (axis) {
+    case GamepadAxis::LeftX: return "LeftX";
+    case GamepadAxis::LeftY: return "LeftY";
+    case GamepadAxis::RightX: return "RightX";
+    case GamepadAxis::RightY: return "RightY";
+    case GamepadAxis::LeftTrigger: return "LeftTrigger";
+    case GamepadAxis::RightTrigger: return "RightTrigger";
+    default: return "Unknown";
+    }
 }
 
 } // namespace lightfeather

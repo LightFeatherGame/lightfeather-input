@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -10,14 +11,14 @@
 #include <array>
 
 // ------------------------------------------------------------
-// LightFeather Input v1.0.0
+// LightFeather Input v1.1.0
 // Keyboard, mouse, text, action bindings, contexts/chords,
 // analog axis/trigger bindings, hold/repeat, input buffering,
 // binding capture + save/load, event queue, tunable sensitivity,
 // relative mouse, XInput gamepad.
 //
 // Performance: allocation-free event ring, resolved context stack,
-// per-frame action memo, idle-gamepad polling skip.
+// O(1) direct-mapped per-frame action memo, idle-gamepad polling skip.
 //
 // Coordinate convention: all axes are screen-space (+Y is DOWN),
 // matching window coordinates and MouseDX/MouseDY. XInput's native
@@ -25,7 +26,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.0.0";
+inline constexpr const char* kInputVersion = "1.1.0";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -63,6 +64,10 @@ constexpr float kMinGamepadSensitivity = 0.05f;
 constexpr float kMaxGamepadSensitivity = 8.0f;
 constexpr float kMinDeadZone = 0.0f;
 constexpr float kMaxDeadZone = 0.9f;
+
+// --- State sentinels ---
+constexpr float kNeverPressed = -1.0f;    // "this input was never pressed"
+constexpr float kNoPreviousPress = 0.0f;  // any timestamp < 0 is the sentinel
 
 // --- Per-frame action cache flag bits (m_actionCache / ActionFlags) ---
 constexpr uint8_t kActionFlagDown = 1 << 0;
@@ -121,6 +126,7 @@ struct InputSettings {
     // false (default): gamepad stick +Y = DOWN (screen-space, matches mouse/keys).
     // true: native XInput convention (+Y = UP).
     bool invertGamepadY = false;
+    size_t maxTextLength = 0; // 0 = unlimited
 };
 
 struct GamepadState {
@@ -156,6 +162,12 @@ struct GamepadState {
                         float direction = input_detail::kDefaultAxisDirection) const;
     bool WasAxisReleased(GamepadAxis axis, float threshold,
                          float direction = input_detail::kDefaultAxisDirection) const;
+
+    bool AnyButtonDown() const { return buttons != 0; }
+    // Radial magnitude of a stick pair (0..1, clamped).
+    float StickMagnitude(GamepadAxis xAxis, GamepadAxis yAxis) const;
+    float LeftStickMagnitude() const { return StickMagnitude(GamepadAxis::LeftX, GamepadAxis::LeftY); }
+    float RightStickMagnitude() const { return StickMagnitude(GamepadAxis::RightX, GamepadAxis::RightY); }
 };
 
 struct InputEvent {
@@ -175,6 +187,7 @@ struct InputEvent {
     int y = 0;
     int delta = 0;
     float value = 0.0f; // gamepad axis value; pad index in x for gamepad events
+    float time = 0.0f;  // seconds on the Input clock when the event was emitted
 };
 
 class Input;
@@ -200,11 +213,15 @@ public:
                   float direction = input_detail::kDefaultAxisDirection);
     // All keys must be held; fires as "pressed" when any of them goes down.
     void BindChord(ActionId action, const std::vector<uint32_t>& keys);
+    void BindChord(ActionId action, std::initializer_list<uint32_t> keys) {
+        BindChord(action, std::vector<uint32_t>(keys));
+    }
     void Clear();
     void ClearAction(ActionId action);
     // Replace all bindings of an action (used by runtime rebinding).
     void SetBindings(ActionId action, const std::vector<Binding>& bindings);
     const std::vector<Binding>& GetBindings(ActionId action) const;
+    const std::vector<std::vector<uint32_t>>& GetChords(ActionId action) const;
 
     bool HasAction(ActionId action) const;
     bool IsActionDown(const Input& input, ActionId action) const;
@@ -255,6 +272,9 @@ public:
     float HoldTime(uint32_t vk) const { return vk < KeyCount ? m_holdTime[vk] : 0.0f; }
     bool WasDoublePressed(uint32_t vk, float window = input_detail::kDefaultDoublePressWindow) const;
     bool WasRepeated(uint32_t vk, float interval = input_detail::kDefaultKeyRepeatInterval) const;
+    bool AnyKeyDown() const;
+    bool AnyKeyPressed() const;
+    int HeldKeyCount() const;
 
     // --- Mouse raw state ---
     void OnMouseDown(int button);
@@ -304,15 +324,21 @@ public:
     // Clamps sensitivities/dead zones to sane ranges before applying.
     void SetSettings(const InputSettings& s);
     const InputSettings& GetSettings() const { return m_settings; }
+    void SetTextLimit(size_t maxLength);
+    size_t TextLimit() const { return m_settings.maxTextLength; }
 
     // --- Context stack ---
     InputContext& AddContext(const std::string& name);
     InputContext* GetContext(const std::string& name);
+    const InputContext* GetContext(const std::string& name) const;
+    bool RemoveContext(const std::string& name);
     void PushContext(const std::string& name);
     void PopContext();
     void ClearContexts();
     std::string ActiveContextName() const;
     const InputContext* ActiveContext() const;
+    bool IsContextActive(const std::string& name) const;
+    size_t ContextStackDepth() const { return m_contextStack.size(); }
 
     // Legacy/default bindings (live in the "default" context at the bottom of the stack)
     void Bind(ActionId action, uint32_t vk);
@@ -321,6 +347,10 @@ public:
     void Bind(ActionId action, GamepadTrigger trigger, float threshold = input_detail::kDefaultTriggerThreshold);
     void BindAxis(ActionId action, GamepadAxis axis, float threshold = input_detail::kDefaultAxisThreshold,
                   float direction = input_detail::kDefaultAxisDirection);
+    void BindChord(ActionId action, const std::vector<uint32_t>& keys);
+    void BindChord(ActionId action, std::initializer_list<uint32_t> keys) {
+        BindChord(action, std::vector<uint32_t>(keys));
+    }
     void ClearBindings();
 
     bool IsActionDown(ActionId action) const;
@@ -334,8 +364,12 @@ public:
     // within maxGap seconds (e.g. double-tap {VK_LEFT, VK_LEFT}).
     void BindSequence(ActionId action, const std::vector<uint32_t>& keys,
                       float maxGap = input_detail::kDefaultSequenceMaxGap);
+    void ClearSequence(ActionId action);
+    void ClearSequences();
     // Time since the action went down (0 if not held).
     float ActionHoldTime(ActionId action) const;
+    bool WasActionDoublePressed(ActionId action,
+                                float window = input_detail::kDefaultDoublePressWindow) const;
     // Fires once on press, then repeatedly while held (menu scrolling, etc.).
     bool ActionRepeated(ActionId action, float initialDelay = input_detail::kDefaultActionInitialDelay,
                         float repeatInterval = input_detail::kDefaultActionRepeatInterval) const;
@@ -355,12 +389,22 @@ public:
     // Reads queued events and returns the first key/mouse/gamepad press as a Binding.
     bool CaptureBinding(Binding& out);
 
+    struct BindingConflict {
+        std::string context;
+        ActionId action = 0;
+        Binding binding;
+        std::vector<uint32_t> chord; // non-empty for chord conflicts
+    };
+    // Reports bindings that share the same physical trigger across contexts/actions.
+    std::vector<BindingConflict> FindBindingConflicts() const;
+
     // --- Event queue ---
     // Fixed-capacity ring buffer: pushing never allocates; the oldest event is
     // dropped when full. PollEventsInto reuses the caller's vector capacity.
     static constexpr size_t EventCapacity = 1024;
     std::vector<InputEvent> PollEvents();
     void PollEventsInto(std::vector<InputEvent>& out);
+    void PeekEventsInto(std::vector<InputEvent>& out) const; // non-destructive
     size_t EventCount() const { return m_eventCount; }
     void ClearEvents();
 
@@ -402,7 +446,7 @@ private:
         bool triggered = false;
     };
 
-    // Per-frame memo of action results: ActionCacheSize actions are resolved
+    // Direct-mapped per-frame memo of action results: each action is resolved
     // once per frame instead of re-walking bindings on every query.
     struct ActionCacheEntry {
         ActionId id = 0;
@@ -410,6 +454,7 @@ private:
         uint32_t stamp = 0;
     };
     static constexpr size_t ActionCacheSize = 64;
+    static constexpr size_t ActionCacheMask = ActionCacheSize - 1;
 
     bool m_keys[KeyCount] = {};
     bool m_prevKeys[KeyCount] = {};
@@ -446,10 +491,11 @@ private:
     std::vector<std::string> m_contextStack;
     std::vector<const InputContext*> m_contextCache; // resolved stack, no string hashing
     mutable ActionCacheEntry m_actionCache[ActionCacheSize];
-    mutable size_t m_actionCacheNext = 0;
     mutable uint32_t m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
     mutable std::unordered_map<ActionId, float> m_actionDownTime;
     mutable std::unordered_map<ActionId, float> m_actionRepeatTime;
+    mutable std::unordered_map<ActionId, float> m_actionLastPressTime;
+    mutable std::unordered_map<ActionId, float> m_actionPrevPressTime;
     std::unordered_map<ActionId, float> m_actionBuffers; // action -> expiry time
     std::array<GamepadState, MaxGamepads> m_gamepads;
     uint32_t m_connectedMask = 0;
@@ -467,6 +513,13 @@ private:
     float m_diPrevAxes[GamepadAxisCount] = {};
 };
 
+// Human-readable names for rebinding UI / debug overlays.
+// KeyName returns nullptr for unknown virtual keys.
+const char* KeyName(uint32_t vk);
+const char* MouseButtonName(MouseButton button);
+const char* GamepadButtonName(GamepadButton button);
+const char* GamepadAxisName(GamepadAxis axis);
+
 // ------------------------------------------------------------
 // Thread-safe facade over Input.
 //
@@ -483,6 +536,7 @@ class ThreadSafeInput {
 public:
     using ActionId = Input::ActionId;
     using Binding = Input::Binding;
+    using BindingConflict = Input::BindingConflict;
 
     ThreadSafeInput() = default;
     ThreadSafeInput(const ThreadSafeInput&) = delete;
@@ -521,21 +575,47 @@ public:
     bool IsDown(uint32_t vk) const { return WithLock([vk](const Input& i) { return i.IsDown(vk); }); }
     bool WasPressed(uint32_t vk) const { return WithLock([vk](const Input& i) { return i.WasPressed(vk); }); }
     bool WasReleased(uint32_t vk) const { return WithLock([vk](const Input& i) { return i.WasReleased(vk); }); }
+    float HoldTime(uint32_t vk) const { return WithLock([vk](const Input& i) { return i.HoldTime(vk); }); }
+    bool WasDoublePressed(uint32_t vk, float window = input_detail::kDefaultDoublePressWindow) const {
+        return WithLock([vk, window](const Input& i) { return i.WasDoublePressed(vk, window); });
+    }
+    bool WasRepeated(uint32_t vk, float interval = input_detail::kDefaultKeyRepeatInterval) const {
+        return WithLock([vk, interval](const Input& i) { return i.WasRepeated(vk, interval); });
+    }
+    bool AnyKeyDown() const { return WithLock([](const Input& i) { return i.AnyKeyDown(); }); }
+    bool AnyKeyPressed() const { return WithLock([](const Input& i) { return i.AnyKeyPressed(); }); }
+    int HeldKeyCount() const { return WithLock([](const Input& i) { return i.HeldKeyCount(); }); }
+
+    void UseRawMouse(bool enabled) { WithLock([enabled](Input& i) { i.UseRawMouse(enabled); }); }
+    bool IsUsingRawMouse() const { return WithLock([](const Input& i) { return i.IsUsingRawMouse(); }); }
     bool IsMouseDown(int b) const { return WithLock([b](const Input& i) { return i.IsMouseDown(b); }); }
+    bool MousePressed(int b) const { return WithLock([b](const Input& i) { return i.MousePressed(b); }); }
+    bool MouseReleased(int b) const { return WithLock([b](const Input& i) { return i.MouseReleased(b); }); }
+    int MouseX() const { return WithLock([](const Input& i) { return i.MouseX(); }); }
+    int MouseY() const { return WithLock([](const Input& i) { return i.MouseY(); }); }
     int MouseDX() const { return WithLock([](const Input& i) { return i.MouseDX(); }); }
     int MouseDY() const { return WithLock([](const Input& i) { return i.MouseDY(); }); }
+    int RawMouseDX() const { return WithLock([](const Input& i) { return i.RawMouseDX(); }); }
+    int RawMouseDY() const { return WithLock([](const Input& i) { return i.RawMouseDY(); }); }
     float WheelDelta() const { return WithLock([](const Input& i) { return i.WheelDelta(); }); }
 
     // --- Text ---
     void SetText(const std::wstring& text) { WithLock([&text](Input& i) { i.SetText(text); }); }
     std::wstring Text() const { return WithLock([](const Input& i) { return i.Text(); }); }
+    size_t TextCursor() const { return WithLock([](const Input& i) { return i.TextCursor(); }); }
+    void MoveTextCursor(int delta) { WithLock([delta](Input& i) { i.MoveTextCursor(delta); }); }
+    void DeleteTextAtCursor() { WithLock([](Input& i) { i.DeleteTextAtCursor(); }); }
+    void InsertText(const std::wstring& text) { WithLock([&text](Input& i) { i.InsertText(text); }); }
     std::wstring ConsumeText() { return WithLock([](Input& i) { return i.ConsumeText(); }); }
     void ClearText() { WithLock([](Input& i) { i.ClearText(); }); }
 
     // --- Settings / window ---
     void SetSettings(const InputSettings& s) { WithLock([&s](Input& i) { i.SetSettings(s); }); }
     InputSettings GetSettings() const { return WithLock([](const Input& i) { return i.GetSettings(); }); }
+    void SetTextLimit(size_t maxLength) { WithLock([maxLength](Input& i) { i.SetTextLimit(maxLength); }); }
+    size_t TextLimit() const { return WithLock([](const Input& i) { return i.TextLimit(); }); }
     void SetWindowHandle(void* hwnd) { WithLock([hwnd](Input& i) { i.SetWindowHandle(hwnd); }); }
+    bool IsUsingDirectInput() const { return WithLock([](const Input& i) { return i.IsUsingDirectInput(); }); }
     void EnableRelativeMouse(void* hwnd, bool enable) {
         WithLock([hwnd, enable](Input& i) { i.EnableRelativeMouse(hwnd, enable); });
     }
@@ -545,6 +625,11 @@ public:
     void PushContext(const std::string& name) { WithLock([&name](Input& i) { i.PushContext(name); }); }
     void PopContext() { WithLock([](Input& i) { i.PopContext(); }); }
     void ClearContexts() { WithLock([](Input& i) { i.ClearContexts(); }); }
+    bool RemoveContext(const std::string& name) { return WithLock([&name](Input& i) { return i.RemoveContext(name); }); }
+    bool IsContextActive(const std::string& name) const {
+        return WithLock([&name](const Input& i) { return i.IsContextActive(name); });
+    }
+    size_t ContextStackDepth() const { return WithLock([](const Input& i) { return i.ContextStackDepth(); }); }
     std::string ActiveContextName() const {
         return WithLock([](const Input& i) { return i.ActiveContextName(); });
     }
@@ -559,6 +644,9 @@ public:
     void BindAxis(ActionId a, GamepadAxis axis, float threshold = input_detail::kDefaultAxisThreshold,
                   float dir = input_detail::kDefaultAxisDirection) {
         WithLock([a, axis, threshold, dir](Input& i) { i.BindAxis(a, axis, threshold, dir); });
+    }
+    void BindChord(ActionId a, const std::vector<uint32_t>& keys) {
+        WithLock([a, &keys](Input& i) { i.BindChord(a, keys); });
     }
     void ClearBindings() { WithLock([](Input& i) { i.ClearBindings(); }); }
 
@@ -576,6 +664,9 @@ public:
     float ActionHoldTime(ActionId a) const {
         return WithLock([a](const Input& i) { return i.ActionHoldTime(a); });
     }
+    bool WasActionDoublePressed(ActionId a, float window = input_detail::kDefaultDoublePressWindow) const {
+        return WithLock([a, window](const Input& i) { return i.WasActionDoublePressed(a, window); });
+    }
     bool ActionRepeated(ActionId a, float initialDelay = input_detail::kDefaultActionInitialDelay,
                         float repeatInterval = input_detail::kDefaultActionRepeatInterval) const {
         return WithLock([a, initialDelay, repeatInterval](const Input& i) {
@@ -586,6 +677,8 @@ public:
                       float maxGap = input_detail::kDefaultSequenceMaxGap) {
         WithLock([a, &keys, maxGap](Input& i) { i.BindSequence(a, keys, maxGap); });
     }
+    void ClearSequence(ActionId a) { WithLock([a](Input& i) { i.ClearSequence(a); }); }
+    void ClearSequences() { WithLock([](Input& i) { i.ClearSequences(); }); }
 
     // --- Buffering ---
     void BufferAction(ActionId a, float window = input_detail::kDefaultActionBufferWindow) {
@@ -594,7 +687,11 @@ public:
     bool WasActionBuffered(ActionId a) const {
         return WithLock([a](const Input& i) { return i.WasActionBuffered(a); });
     }
+    float BufferedActionRemaining(ActionId a) const {
+        return WithLock([a](const Input& i) { return i.BufferedActionRemaining(a); });
+    }
     bool ConsumeAction(ActionId a) { return WithLock([a](Input& i) { return i.ConsumeAction(a); }); }
+    void ClearActionBuffers() { WithLock([](Input& i) { i.ClearActionBuffers(); }); }
 
     // --- Config / rebinding ---
     std::string SerializeBindings() const {
@@ -610,11 +707,17 @@ public:
         return WithLock([&path](Input& i) { return i.LoadBindings(path); });
     }
     bool CaptureBinding(Binding& out) { return WithLock([&out](Input& i) { return i.CaptureBinding(out); }); }
+    std::vector<BindingConflict> FindBindingConflicts() const {
+        return WithLock([](const Input& i) { return i.FindBindingConflicts(); });
+    }
 
     // --- Events ---
     std::vector<InputEvent> PollEvents() { return WithLock([](Input& i) { return i.PollEvents(); }); }
     void PollEventsInto(std::vector<InputEvent>& out) {
         WithLock([&out](Input& i) { i.PollEventsInto(out); });
+    }
+    void PeekEventsInto(std::vector<InputEvent>& out) const {
+        WithLock([&out](const Input& i) { i.PeekEventsInto(out); });
     }
     size_t EventCount() const { return WithLock([](const Input& i) { return i.EventCount(); }); }
     void ClearEvents() { WithLock([](Input& i) { i.ClearEvents(); }); }
