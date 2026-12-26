@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.4.0");
+    assert(std::string(kInputVersion) == "1.5.0");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -371,6 +371,40 @@ int main() {
         assert(m.ActiveContextName() == "default" && m.ContextStackDepth() == 1);
         assert(!m.SetActiveContext("missing"));
         assert(!m.PopContext("missing"));
+    }
+
+    // --- stability: action IDs that collide in direct-mapped cache/timing slots ---
+    {
+        Input col;
+        const Input::ActionId a = 1;
+        const Input::ActionId b = 1 + 256; // same 8-bit slot
+        col.Bind(a, 'A');
+        col.Bind(b, 'B');
+        col.BeginFrame();
+        col.OnKeyDown('A');
+        col.OnKeyDown('B');
+        assert(col.IsActionDown(a) && col.IsActionDown(b));
+        assert(col.ActionPressed(a) && col.ActionPressed(b));
+        col.BeginFrame();
+        assert(col.IsActionDown(a) && col.IsActionDown(b));
+        assert(!col.ActionPressed(a) && !col.ActionPressed(b));
+        col.OnKeyUp('A');
+        assert(!col.IsActionDown(a) && col.IsActionDown(b));
+        assert(col.ActionReleased(a) && !col.ActionReleased(b));
+    }
+
+    // --- v1.5.0: sequence serialization roundtrip ---
+    {
+        Input s;
+        s.Bind(1, 'W');
+        s.BindSequence(7, { 'Q', 'Q' }, 0.4f);
+        const std::string cfg = s.SerializeBindings();
+        assert(cfg.find("seq 7") != std::string::npos);
+        Input r;
+        assert(r.DeserializeBindings(cfg));
+        r.BeginFrame(); r.OnKeyDown('Q'); r.OnKeyUp('Q');
+        r.BeginFrame(); r.OnKeyDown('Q');
+        assert(r.ActionPressed(7));
     }
 
     // --- v1.4.0: binding helpers, action vector, any-input/mouse state helpers ---

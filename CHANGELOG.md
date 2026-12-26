@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.0] - 2026-12-26
+
+### Added
+- Сериализация/десериализация `BindSequence` (`seq ...`) в `SerializeBindings`/`DeserializeBindings`/`SaveBindings`/`LoadBindings`.
+
+### Fixed
+- Коллизии action-ID в таймерах действий (hold/repeat/double-press): тайминг-слоты переведены на линейное пробирование, поэтому разные ID с одинаковым `& 255` больше не затирают состояние друг друга.
+
+### Changed
+- Версия API/CMake обновлена до 1.5.0; тесты дополнены кейсом коллизии ID и round-trip sequence.
+
 ## [1.4.0] - 2026-12-26
 
 ### Добавлено

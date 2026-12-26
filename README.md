@@ -1,5 +1,5 @@
 # lightfeather-input
-> **Версия 1.4.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
+> **Версия 1.5.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml)
 
@@ -48,7 +48,7 @@
 - **Последовательности (комбо)**: `BindSequence(action, {VK_LEFT, VK_LEFT}, maxGap)`, `ClearSequence`, `ClearSequences` — двойной тап и другие комбинации, срабатывает как `ActionPressed`
 - **Удержание и повтор**: `ActionHoldTime(action)`, `ActionRepeated(action, initialDelay, repeatInterval)`, `WasActionDoublePressed` — плавная прокрутка меню и двойные нажатия действий
 - **Буфер ввода**: `BufferAction`, `WasActionBuffered`, `ConsumeAction`, `BufferedActionRemaining`, `ClearActionBuffers` — нажатие не теряется при кулдауне/переходе между состояниями (flat-буфер без аллокаций)
-- **Переназначение и сохранение**: `CaptureBinding(out)` захватывает следующее нажатие клавиши/мыши/геймпада (без аллокаций); `FindBindingConflicts()` находит дубликаты биндингов/chords; `BindingName`/`KeyName`/`MouseButtonName`/`GamepadButtonName`/`GamepadAxisName` для UI; `SerializeBindings` / `DeserializeBindings` / `SaveBindings` / `LoadBindings` сохраняют все контексты и chords в текстовый файл
+- **Переназначение и сохранение**: `CaptureBinding(out)` захватывает следующее нажатие клавиши/мыши/геймпада (без аллокаций); `FindBindingConflicts()` находит дубликаты биндингов/chords; `BindingName`/`KeyName`/`MouseButtonName`/`GamepadButtonName`/`GamepadAxisName` для UI; `SerializeBindings` / `DeserializeBindings` / `SaveBindings` / `LoadBindings` сохраняют контексты, chords и sequences в текстовый файл
 - **Настройки**: `InputSettings` / `SetSettings` — чувствительность и инверсия мыши, мёртвая зона/чувствительность геймпада, `invertGamepadY`, `radialGamepadDeadZone`, `maxTextLength`
 - **Относительная мышь (pointer lock)**: `EnableRelativeMouse(hwnd, true)` — курсор скрыт и центрирован, `MouseDX/DY` отдают дельту (для FPS-камеры); курсор рецентрируется только при заметном дрейфе
 - **Очередь событий**: `PollEvents()` / `PollEventsInto()` / `PeekEventsInto()` (`KeyDown/Up`, `MouseDown/Up/Move/Wheel`, `Char`, `GamepadConnected/Disconnected`, `GamepadButtonDown/Up`, `GamepadAxis`; каждое событие несёт `time`), ограничена 1024 событиями

@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.4.0";
+inline constexpr const char* kInputVersion = "1.5.0";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -497,6 +497,7 @@ private:
     };
     ActionTiming* FindTiming(ActionId action) const;
     ActionTiming& EnsureTiming(ActionId action) const;
+    void ClearTiming(ActionId action) const;
 
     struct SequenceState {
         ActionId action = 0;

@@ -728,14 +728,43 @@ void Input::InvalidateActionCache() const {
 }
 
 Input::ActionTiming* Input::FindTiming(ActionId action) const {
-    ActionTiming& e = m_actionTiming[action & input_detail::kActionSlotMask];
-    return e.id == action ? &e : nullptr;
+    const size_t mask = input_detail::kActionSlotMask;
+    size_t i = (size_t)action & mask;
+    for (size_t n = 0; n < input_detail::kActionSlotCount; ++n) {
+        ActionTiming& e = m_actionTiming[(i + n) & mask];
+        if (e.id == action) return &e;
+        if (e.id == input_detail::kInvalidActionId) return nullptr;
+    }
+    return nullptr;
 }
 
 Input::ActionTiming& Input::EnsureTiming(ActionId action) const {
-    ActionTiming& e = m_actionTiming[action & input_detail::kActionSlotMask];
-    if (e.id != action) e = ActionTiming{ action, kNeverPressed, kNeverPressed, kNeverPressed, kNeverPressed };
-    return e;
+    const size_t mask = input_detail::kActionSlotMask;
+    size_t i = (size_t)action & mask;
+    ActionTiming* firstFree = nullptr;
+    for (size_t n = 0; n < input_detail::kActionSlotCount; ++n) {
+        ActionTiming& e = m_actionTiming[(i + n) & mask];
+        if (e.id == action) return e;
+        if (e.id == input_detail::kInvalidActionId) {
+            if (!firstFree) firstFree = &e;
+            break; // linear probing: first empty ends the cluster for this hash
+        }
+    }
+    ActionTiming& slot = firstFree ? *firstFree : m_actionTiming[i]; // fallback: overwrite home slot
+    slot = ActionTiming{};
+    slot.id = action;
+    slot.downTime = kNeverPressed;
+    slot.repeatTime = kNeverPressed;
+    slot.lastPressTime = kNeverPressed;
+    slot.prevPressTime = kNeverPressed;
+    return slot;
+}
+
+void Input::ClearTiming(ActionId action) const {
+    if (ActionTiming* t = FindTiming(action)) {
+        t->downTime = kNeverPressed;
+        t->repeatTime = kNeverPressed;
+    }
 }
 
 uint8_t Input::ActionFlags(ActionId action) const {
@@ -967,11 +996,17 @@ std::string Input::SerializeBindings() const {
             }
         }
     }
+    for (const auto& seq : m_sequences) {
+        out << "seq " << seq.action << ' ' << seq.maxGap;
+        for (uint32_t vk : seq.keys) out << ' ' << vk;
+        out << '\n';
+    }
     return out.str();
 }
 
 bool Input::DeserializeBindings(const std::string& text) {
     for (auto& kv : m_contexts) kv.second.Clear();
+    m_sequences.clear();
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
@@ -979,6 +1014,19 @@ bool Input::DeserializeBindings(const std::string& text) {
         std::istringstream ls(line);
         std::string ctx, actionStr, src;
         if (!(ls >> ctx >> actionStr >> src)) continue;
+        if (ctx == "seq") {
+            // Format: seq <action> <maxGap> <k1> <k2> ...
+            unsigned int action = 0;
+            float maxGap = input_detail::kDefaultSequenceMaxGap;
+            try { action = static_cast<unsigned int>(std::stoul(actionStr)); }
+            catch (...) { continue; }
+            try { maxGap = std::stof(src); } catch (...) { continue; }
+            std::vector<uint32_t> keys;
+            uint32_t vk;
+            while (ls >> vk) keys.push_back(vk);
+            BindSequence(action, keys, maxGap);
+            continue;
+        }
         unsigned int action = 0;
         try { action = static_cast<unsigned int>(std::stoul(actionStr)); }
         catch (...) { continue; }
