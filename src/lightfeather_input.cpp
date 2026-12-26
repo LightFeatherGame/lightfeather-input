@@ -306,9 +306,56 @@ Input::Input() {
     RebuildContextCache();
 }
 
+void Input::ResetKeyboardState() {
+    std::memset(m_keys, 0, sizeof(m_keys));
+    std::memset(m_prevKeys, 0, sizeof(m_prevKeys));
+    std::memset(m_holdTime, 0, sizeof(m_holdTime));
+    std::memset(m_lastRepeatTime, 0, sizeof(m_lastRepeatTime));
+    for (int i = 0; i < KeyCount; ++i) {
+        m_lastPressTime[i] = kNeverPressed;
+        m_prevPressTime[i] = kNeverPressed;
+    }
+}
+
+void Input::ResetMouseState() {
+    std::memset(m_mouse, 0, sizeof(m_mouse));
+    std::memset(m_prevMouse, 0, sizeof(m_prevMouse));
+    m_mouseX = m_mouseY = m_mouseDX = m_mouseDY = 0;
+    m_rawDX = m_rawDY = 0;
+    m_wheelDelta = 0.0f;
+    m_relativeLastX = m_relativeLastY = 0;
+}
+
+void Input::ResetActionState() {
+    for (auto& t : m_actionTiming) t = ActionTiming{};
+    for (auto& b : m_actionBuffers) b = ActionBufferEntry{};
+    for (auto& seq : m_sequences) {
+        seq.progress = 0;
+        seq.triggered = false;
+    }
+    for (auto& e : m_actionCache) e = ActionCacheEntry{};
+    m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
+}
+
+void Input::ResetGamepadState() {
+    m_connectedMask = 0;
+    m_gamepadRescan = 0.0f;
+    for (auto& f : m_gamepadFailures) f = 0;
+    for (int i = 0; i < MaxGamepads; ++i) {
+        m_rumbleDuration[i] = 0.0f; m_rumbleElapsed[i] = 0.0f;
+        m_rumbleLeft[i] = 0.0f; m_rumbleRight[i] = 0.0f;
+    }
+    m_diPrevButtons = 0;
+    m_diConnected = false;
+    m_diPlaystation = false;
+    for (auto& a : m_diPrevAxes) a = 0.0f;
+    StopAllVibration();
+    for (auto& gp : m_gamepads) gp = GamepadState{};
+}
+
 void Input::BeginFrame() {
     std::memcpy(m_prevKeys, m_keys, sizeof(m_keys));
-    std::memcpy(m_prevMouse, m_mouse, sizeof(m_mouse));
+    std::memcpy(m_prevMouse, m_mouse, sizeof(m_prevMouse));
     m_mouseDX = 0;
     m_mouseDY = 0;
     m_rawDX = 0;
@@ -1242,47 +1289,15 @@ void Input::ClearEvents() {
 }
 
 void Input::Reset() {
-    std::memset(m_keys, 0, sizeof(m_keys));
-    std::memset(m_prevKeys, 0, sizeof(m_prevKeys));
-    std::memset(m_holdTime, 0, sizeof(m_holdTime));
-    std::memset(m_lastRepeatTime, 0, sizeof(m_lastRepeatTime));
-    for (int i = 0; i < KeyCount; ++i) {
-        m_lastPressTime[i] = kNeverPressed;
-        m_prevPressTime[i] = kNeverPressed;
-    }
-    for (auto& t : m_actionTiming) t = ActionTiming{};
-    for (auto& b : m_actionBuffers) b = ActionBufferEntry{};
-    std::memset(m_mouse, 0, sizeof(m_mouse));
-    std::memset(m_prevMouse, 0, sizeof(m_prevMouse));
-    m_mouseX = m_mouseY = m_mouseDX = m_mouseDY = 0;
-    m_rawDX = m_rawDY = 0;
-    m_wheelDelta = 0.0f;
-    m_relativeLastX = m_relativeLastY = 0;
+    ResetKeyboardState();
+    ResetMouseState();
+    ResetActionState();
     m_text.clear();
     m_textCursor = 0;
     m_lastDevice = InputDevice::None;
-    for (auto& seq : m_sequences) {
-        seq.progress = 0;
-        seq.triggered = false;
-    }
     m_eventHead = 0;
     m_eventCount = 0;
-    for (auto& e : m_actionCache) e = ActionCacheEntry{};
-    m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
-    m_connectedMask = 0;
-    m_gamepadRescan = 0.0f;
-    for (auto& f : m_gamepadFailures) f = 0;
-    for (int i = 0; i < MaxGamepads; ++i) {
-        m_rumbleDuration[i] = 0.0f; m_rumbleElapsed[i] = 0.0f;
-        m_rumbleLeft[i] = 0.0f; m_rumbleRight[i] = 0.0f;
-    }
-    m_diPrevButtons = 0;
-    m_diConnected = false;
-    m_diPlaystation = false;
-    for (auto& a : m_diPrevAxes) a = 0.0f;
-    // Never leave rumble motors running (focus loss, screen changes, crashes).
-    StopAllVibration();
-    for (auto& gp : m_gamepads) gp = GamepadState{};
+    ResetGamepadState();
 }
 
 // ------------------------------------------------------------

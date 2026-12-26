@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.5] - 2026-12-26
+
+### Changed
+- Рефакторинг внутреннего состояния: `Reset()` разнесён на `ResetKeyboardState/ResetMouseState/ResetActionState/ResetGamepadState()` (без изменения поведения API).
+- Версия API/CMake обновлена до 1.5.5.
+
 ## [1.5.4] - 2026-12-26
 
 ### Changed

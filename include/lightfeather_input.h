@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.4";
+inline constexpr const char* kInputVersion = "1.5.5";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -495,6 +495,10 @@ private:
     uint8_t ActionFlags(ActionId action) const;
     void InvalidateActionCache() const;
     void UpdateSequences(uint32_t vk);
+    void ResetKeyboardState();
+    void ResetMouseState();
+    void ResetActionState();
+    void ResetGamepadState();
     struct ActionTiming {
         ActionId id = input_detail::kInvalidActionId;
         float downTime = input_detail::kNeverPressed;
