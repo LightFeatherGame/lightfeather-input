@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.3";
+inline constexpr const char* kInputVersion = "1.5.4";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -251,6 +251,7 @@ public:
     bool IsActionDown(const Input& input, ActionId action) const;
     bool ActionPressed(const Input& input, ActionId action) const;
     bool ActionReleased(const Input& input, ActionId action) const;
+    uint8_t ActionFlags(const Input& input, ActionId action) const;
     float ActionAxis(const Input& input, ActionId negative, ActionId positive) const;
     // Analog 0..1 strength of an action (stick deflection, trigger pull, or 1 when digital).
     float ActionValue(const Input& input, ActionId action) const;

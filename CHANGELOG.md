@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.4] - 2026-12-26
+
+### Changed
+- Рефакторинг input: общая нормализация `Binding` (axis threshold/direction) для `Bind/SetBindings/Deserialize`; `InputContext::ActionFlags()` вычисляет down/pressed/released за один проход по биндингам; `Input::ActionFlags()` использует его вместо трёх отдельных сканов.
+- Версия API/CMake обновлена до 1.5.4.
+
 ## [1.5.3] - 2026-12-26
 
 ### Added

@@ -68,19 +68,31 @@ bool ParseSource(const std::string& s, InputContext::Binding::Source& out) {
     return false;
 }
 
+InputContext::Binding NormalizeBinding(InputContext::Binding b) {
+    if (b.source == InputContext::Binding::Source::Axis) {
+        b.threshold = std::clamp(b.threshold, input_detail::kAxisMin, input_detail::kAxisMax);
+        b.direction = b.direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive
+                                                            : input_detail::kDirectionNegative;
+    } else {
+        b.threshold = input_detail::kAxisMin;
+        b.direction = input_detail::kDirectionPositive;
+    }
+    return b;
+}
+
 } // namespace
 
 // ------------------------------------------------------------
 // InputContext
 // ------------------------------------------------------------
 void InputContext::Bind(ActionId action, uint32_t vk) {
-    m_bindings[action].push_back({ Binding::Source::Key, vk, input_detail::kAxisMin, input_detail::kDirectionPositive });
+    Bind(action, Binding{ Binding::Source::Key, vk, input_detail::kAxisMin, input_detail::kDirectionPositive });
 }
 void InputContext::Bind(ActionId action, MouseButton button) {
-    m_bindings[action].push_back({ Binding::Source::Mouse, (uint32_t)button, input_detail::kAxisMin, input_detail::kDirectionPositive });
+    Bind(action, Binding{ Binding::Source::Mouse, (uint32_t)button, input_detail::kAxisMin, input_detail::kDirectionPositive });
 }
 void InputContext::Bind(ActionId action, GamepadButton button) {
-    m_bindings[action].push_back({ Binding::Source::Gamepad, (uint16_t)button, input_detail::kAxisMin, input_detail::kDirectionPositive });
+    Bind(action, Binding{ Binding::Source::Gamepad, (uint16_t)button, input_detail::kAxisMin, input_detail::kDirectionPositive });
 }
 void InputContext::Bind(ActionId action, GamepadTrigger trigger, float threshold) {
     BindAxis(action, trigger == GamepadTrigger::Left ? GamepadAxis::LeftTrigger
@@ -88,23 +100,10 @@ void InputContext::Bind(ActionId action, GamepadTrigger trigger, float threshold
              threshold, input_detail::kDirectionPositive);
 }
 void InputContext::BindAxis(ActionId action, GamepadAxis axis, float threshold, float direction) {
-    threshold = threshold < input_detail::kAxisMin ? input_detail::kAxisMin : (threshold > input_detail::kAxisMax ? input_detail::kAxisMax : threshold);
-    m_bindings[action].push_back({ Binding::Source::Axis, (uint32_t)axis,
-                                   threshold, direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive
-                                                                    : input_detail::kDirectionNegative });
+    Bind(action, Binding{ Binding::Source::Axis, (uint32_t)axis, threshold, direction });
 }
 void InputContext::Bind(ActionId action, const Binding& binding) {
-    Binding b = binding;
-    if (b.source == Binding::Source::Axis) {
-        b.threshold = b.threshold < input_detail::kAxisMin ? input_detail::kAxisMin
-                       : (b.threshold > input_detail::kAxisMax ? input_detail::kAxisMax : b.threshold);
-        b.direction = b.direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive
-                                                            : input_detail::kDirectionNegative;
-    } else {
-        b.threshold = input_detail::kAxisMin;
-        b.direction = input_detail::kDirectionPositive;
-    }
-    m_bindings[action].push_back(b);
+    m_bindings[action].push_back(NormalizeBinding(binding));
 }
 void InputContext::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
     if (!keys.empty()) m_chords[action].push_back(keys);
@@ -118,7 +117,10 @@ void InputContext::ClearAction(ActionId action) {
     m_chords.erase(action);
 }
 void InputContext::SetBindings(ActionId action, const std::vector<Binding>& bindings) {
-    m_bindings[action] = bindings;
+    auto& dst = m_bindings[action];
+    dst.clear();
+    dst.reserve(bindings.size());
+    for (const auto& b : bindings) dst.push_back(NormalizeBinding(b));
     m_chords.erase(action);
 }
 const std::vector<InputContext::Binding>& InputContext::GetBindings(ActionId action) const {
@@ -217,6 +219,38 @@ bool InputContext::ActionReleased(const Input& input, ActionId action) const {
         if (TriggerBinding(input, b, false, false, true)) return true;
     }
     return false;
+}
+
+uint8_t InputContext::ActionFlags(const Input& input, ActionId action) const {
+    uint8_t flags = 0;
+    auto it = m_bindings.find(action);
+    if (it != m_bindings.end()) {
+        for (const auto& b : it->second) {
+            if (TriggerBinding(input, b, true, false, false)) {
+                flags |= input_detail::kActionFlagDown;
+                if (TriggerBinding(input, b, true, true, false)) flags |= input_detail::kActionFlagPressed;
+            } else if (TriggerBinding(input, b, false, false, true)) {
+                flags |= input_detail::kActionFlagReleased;
+            }
+            if ((flags & (input_detail::kActionFlagDown | input_detail::kActionFlagPressed |
+                          input_detail::kActionFlagReleased)) ==
+                (input_detail::kActionFlagDown | input_detail::kActionFlagPressed |
+                 input_detail::kActionFlagReleased)) {
+                return flags;
+            }
+        }
+    }
+    auto cit = m_chords.find(action);
+    if (cit != m_chords.end()) {
+        for (const auto& c : cit->second) {
+            if (ChordDown(input, c)) {
+                flags |= input_detail::kActionFlagDown;
+                if (ChordPressed(input, c)) flags |= input_detail::kActionFlagPressed;
+                break;
+            }
+        }
+    }
+    return flags;
 }
 
 float InputContext::ActionAxis(const Input& input, ActionId negative, ActionId positive) const {
@@ -775,9 +809,7 @@ uint8_t Input::ActionFlags(ActionId action) const {
     if (slot.stamp == m_actionCacheStamp && slot.id == action) return slot.flags;
     uint8_t flags = 0;
     if (const auto* ctx = FindContextForAction(action)) {
-        if (ctx->IsActionDown(*this, action)) flags |= ToMask(ActionFlag::Down);
-        if (ctx->ActionPressed(*this, action)) flags |= ToMask(ActionFlag::Pressed);
-        if (ctx->ActionReleased(*this, action)) flags |= ToMask(ActionFlag::Released);
+        flags = ctx->ActionFlags(*this, action);
     }
     for (const auto& seq : m_sequences) {
         if (seq.action == action && seq.triggered) {
@@ -1048,9 +1080,7 @@ bool Input::DeserializeBindings(const std::string& text) {
         if (!(ls >> code)) continue;
         if (!(ls >> threshold)) threshold = kDefaultAxisThreshold;
         if (!(ls >> direction)) direction = input_detail::kDirectionPositive;
-        threshold = threshold < input_detail::kAxisMin ? input_detail::kAxisMin : (threshold > input_detail::kAxisMax ? input_detail::kAxisMax : threshold);
-        direction = direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive : input_detail::kDirectionNegative;
-        ctxObj.m_bindings[action].push_back({ source, code, threshold, direction });
+        ctxObj.m_bindings[action].push_back(NormalizeBinding({ source, code, threshold, direction }));
     }
     InvalidateActionCache();
     return true;
