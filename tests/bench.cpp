@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.5.2");
+    assert(std::string(kInputVersion) == "1.5.3");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -437,6 +437,16 @@ int main() {
         assert(gp.AnyButtonPressed());
         gp.prevButtons = gp.buttons;
         assert(!gp.AnyButtonPressed());
+    }
+
+    // --- v1.5.3: consume wheel / any-gamepad-connected ---
+    {
+        Input m;
+        m.BeginFrame();
+        m.OnMouseWheel(3.0f);
+        assert(m.ConsumeWheel() == 3.0f);
+        assert(m.WheelDelta() == 0.0f);
+        assert(!m.IsAnyGamepadConnected());
     }
 
     // --- v1.4.0: binding helpers, action vector, any-input/mouse state helpers ---

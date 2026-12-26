@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.3] - 2026-12-26
+
+### Added
+- `ConsumeWheel()` (возвращает и сбрасывает delta колеса).
+- `IsAnyGamepadConnected()` на `Input`/`ThreadSafeInput`.
+
+### Changed
+- Версия API/CMake обновлена до 1.5.3.
+
 ## [1.5.2] - 2026-12-26
 
 ### Added

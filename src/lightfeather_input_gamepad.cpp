@@ -314,6 +314,13 @@ bool Input::IsGamepadConnected(int index) const {
     return index >= 0 && index < MaxGamepads && m_gamepads[index].connected;
 }
 
+bool Input::IsAnyGamepadConnected() const {
+    for (int i = 0; i < MaxGamepads; ++i) {
+        if (m_gamepads[i].connected) return true;
+    }
+    return false;
+}
+
 int Input::ConnectedGamepadCount() const {
     int count = 0;
     for (int i = 0; i < MaxGamepads; ++i) count += m_gamepads[i].connected ? 1 : 0;

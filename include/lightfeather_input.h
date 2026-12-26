@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.2";
+inline constexpr const char* kInputVersion = "1.5.3";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -331,6 +331,7 @@ public:
     int RawMouseDX() const { return m_rawDX; }
     int RawMouseDY() const { return m_rawDY; }
     float WheelDelta() const { return m_wheelDelta; }
+    float ConsumeWheel() { const float d = m_wheelDelta; m_wheelDelta = 0.0f; return d; }
     bool MouseMoved() const { return MouseDX() != 0 || MouseDY() != 0; }
     bool WheelMoved() const { return m_wheelDelta != 0.0f; }
     void SetMousePosition(int x, int y); // state only (does not move OS cursor)
@@ -462,6 +463,7 @@ public:
     bool IsUsingDirectInput() const { return m_diConnected; }
     const GamepadState& GetGamepad(int index = 0) const;
     bool IsGamepadConnected(int index = 0) const;
+    bool IsAnyGamepadConnected() const;
     int ConnectedGamepadCount() const;
     int FirstConnectedGamepadIndex() const;
     bool AnyGamepadButtonDown(int index = 0) const;
@@ -677,6 +679,7 @@ public:
     int RawMouseDX() const { return WithLock([](const Input& i) { return i.RawMouseDX(); }); }
     int RawMouseDY() const { return WithLock([](const Input& i) { return i.RawMouseDY(); }); }
     float WheelDelta() const { return WithLock([](const Input& i) { return i.WheelDelta(); }); }
+    float ConsumeWheel() { return WithLock([](Input& i) { return i.ConsumeWheel(); }); }
     bool MouseMoved() const { return WithLock([](const Input& i) { return i.MouseMoved(); }); }
     bool WheelMoved() const { return WithLock([](const Input& i) { return i.WheelMoved(); }); }
     void SetMousePosition(int x, int y) { WithLock([x, y](Input& i) { i.SetMousePosition(x, y); }); }
@@ -836,6 +839,7 @@ public:
     bool IsGamepadConnected(int index = 0) const {
         return WithLock([index](const Input& i) { return i.IsGamepadConnected(index); });
     }
+    bool IsAnyGamepadConnected() const { return WithLock([](const Input& i) { return i.IsAnyGamepadConnected(); }); }
     int ConnectedGamepadCount() const { return WithLock([](const Input& i) { return i.ConnectedGamepadCount(); }); }
     int FirstConnectedGamepadIndex() const {
         return WithLock([](const Input& i) { return i.FirstConnectedGamepadIndex(); });
