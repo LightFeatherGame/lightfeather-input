@@ -93,6 +93,19 @@ void InputContext::BindAxis(ActionId action, GamepadAxis axis, float threshold, 
                                    threshold, direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive
                                                                     : input_detail::kDirectionNegative });
 }
+void InputContext::Bind(ActionId action, const Binding& binding) {
+    Binding b = binding;
+    if (b.source == Binding::Source::Axis) {
+        b.threshold = b.threshold < input_detail::kAxisMin ? input_detail::kAxisMin
+                       : (b.threshold > input_detail::kAxisMax ? input_detail::kAxisMax : b.threshold);
+        b.direction = b.direction >= input_detail::kAxisMin ? input_detail::kDirectionPositive
+                                                            : input_detail::kDirectionNegative;
+    } else {
+        b.threshold = input_detail::kAxisMin;
+        b.direction = input_detail::kDirectionPositive;
+    }
+    m_bindings[action].push_back(b);
+}
 void InputContext::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
     if (!keys.empty()) m_chords[action].push_back(keys);
 }
@@ -394,6 +407,29 @@ int Input::HeldMouseButtonCount() const {
     return count;
 }
 
+void Input::SetMousePosition(int x, int y) {
+    m_mouseX = x;
+    m_mouseY = y;
+}
+
+bool Input::AnyInputDown() const {
+    if (AnyKeyDown() || AnyMouseButtonDown()) return true;
+    for (int i = 0; i < MaxGamepads; ++i) {
+        if (m_gamepads[i].connected && m_gamepads[i].AnyButtonDown()) return true;
+    }
+    return false;
+}
+
+bool Input::AnyInputPressed() const {
+    if (AnyKeyPressed() || AnyMouseButtonPressed()) return true;
+    for (int i = 0; i < MaxGamepads; ++i) {
+        const auto& gp = m_gamepads[i];
+        if (!gp.connected) continue;
+        if (gp.buttons & ~gp.prevButtons) return true;
+    }
+    return false;
+}
+
 void Input::OnMouseDown(int button) {
     if (button < 0 || button >= MouseButtonCount) return;
     m_lastDevice = InputDevice::KeyboardMouse;
@@ -668,6 +704,10 @@ void Input::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
     AddContext(kDefaultContextName).BindChord(action, keys);
     InvalidateActionCache();
 }
+void Input::Bind(ActionId action, const Binding& binding) {
+    AddContext(kDefaultContextName).Bind(action, binding);
+    InvalidateActionCache();
+}
 void Input::ClearAction(ActionId action) { AddContext(kDefaultContextName).ClearAction(action); InvalidateActionCache(); }
 void Input::SetBindings(ActionId action, const std::vector<Binding>& bindings) {
     AddContext(kDefaultContextName).SetBindings(action, bindings);
@@ -753,6 +793,10 @@ float Input::ActionValue(ActionId action) const {
 
 float Input::ActionValue(ActionId negative, ActionId positive) const {
     return ActionValue(positive) - ActionValue(negative);
+}
+
+Axis2 Input::ActionVector(ActionId left, ActionId right, ActionId up, ActionId down) const {
+    return { ActionValue(left, right), ActionValue(up, down) };
 }
 
 void Input::BindSequence(ActionId action, const std::vector<uint32_t>& keys, float maxGap) {
@@ -1286,6 +1330,21 @@ const char* GamepadAxisName(GamepadAxis axis) {
     case GamepadAxis::RightTrigger: return "RightTrigger";
     default: return "Unknown";
     }
+}
+
+std::string BindingName(const InputContext::Binding& binding) {
+    using B = InputContext::Binding;
+    switch (binding.source) {
+    case B::Source::Key: return KeyName(binding.code);
+    case B::Source::Mouse: return MouseButtonName(static_cast<MouseButton>(binding.code));
+    case B::Source::Gamepad: return GamepadButtonName(static_cast<GamepadButton>(binding.code));
+    case B::Source::Axis: {
+        std::string name = GamepadAxisName(static_cast<GamepadAxis>(binding.code));
+        name += binding.direction >= 0.0f ? "+" : "-";
+        return name;
+    }
+    }
+    return "Unknown";
 }
 
 } // namespace lightfeather

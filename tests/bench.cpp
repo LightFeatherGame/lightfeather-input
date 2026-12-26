@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.3.0");
+    assert(std::string(kInputVersion) == "1.4.0");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -371,6 +371,49 @@ int main() {
         assert(m.ActiveContextName() == "default" && m.ContextStackDepth() == 1);
         assert(!m.SetActiveContext("missing"));
         assert(!m.PopContext("missing"));
+    }
+
+    // --- v1.4.0: binding helpers, action vector, any-input/mouse state helpers ---
+    {
+        using B = Input::Binding;
+        B k{ B::Source::Key, 'A', 0.0f, 1.0f };
+        B k2{ B::Source::Key, 'A', 0.0f, 1.0f };
+        B m{ B::Source::Mouse, (uint32_t)MouseButton::Left, 0.0f, 1.0f };
+        assert(k == k2 && k != m);
+        assert(std::string(BindingName(k)) == "A");
+        assert(std::string(BindingName(m)) == "LMB");
+        assert(BindingName({ B::Source::Axis, (uint32_t)GamepadAxis::LeftX, 0.5f, 1.0f }) == "LeftX+");
+        assert(BindingName({ B::Source::Axis, (uint32_t)GamepadAxis::LeftY, 0.5f, -1.0f }) == "LeftY-");
+
+        Input in4;
+        in4.Bind(1, k);
+        in4.Bind(1, B{ B::Source::Key, 'D', 0.0f, 1.0f });
+        assert(in4.GetBindings(1).size() == 2);
+        in4.BeginFrame();
+        in4.OnKeyDown('D');
+        assert(in4.IsActionDown(1));
+
+        in4.Reset();
+        in4.Bind(10, 'A'); in4.Bind(11, 'D'); in4.Bind(12, 'W'); in4.Bind(13, 'S');
+        in4.BeginFrame();
+        in4.OnKeyDown('D'); in4.OnKeyDown('S');
+        const Axis2 v = in4.ActionVector(10, 11, 12, 13);
+        assert(std::abs(v.x - 1.0f) < 0.001f && std::abs(v.y - 1.0f) < 0.001f);
+
+        Input s;
+        s.SetMousePosition(100, 200);
+        assert(s.MouseX() == 100 && s.MouseY() == 200);
+        s.BeginFrame();
+        s.OnMouseWheel(1.0f);
+        assert(s.WheelMoved() && !s.MouseMoved());
+        s.BeginFrame();
+        s.OnMouseDown((int)MouseButton::Left);
+        assert(s.AnyInputDown() && s.AnyInputPressed());
+        s.BeginFrame();
+        assert(s.AnyInputDown() && !s.AnyInputPressed());
+        s.OnMouseUp((int)MouseButton::Left);
+        s.BeginFrame();
+        assert(!s.AnyInputDown());
     }
 
     // --- v1.3.0: last device, time, gamepad/query helpers, default-context action API ---

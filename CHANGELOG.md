@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.4.0] - 2026-12-26
+
+### Добавлено
+- `Axis2` и `Input::ActionVector(left,right,up,down)` для 2D-направления из действий.
+- `Binding::operator==/!=`, `InputContext::Bind(action, Binding)`, `Input::Bind(action, Binding)`.
+- `BindingName(const Binding&)` для человекочитаемых подписей биндингов (включая оси с направлением).
+- `AnyInputDown()`, `AnyInputPressed()`, `MouseMoved()`, `WheelMoved()`, `SetMousePosition()`.
+- Forwarders в `ThreadSafeInput` для новых методов.
+
+### Изменено
+- Версия API/CMake обновлена до 1.4.0; тесты расширены.
+
 ## [1.3.0] - 2026-12-26
 
 ### Добавлено

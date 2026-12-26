@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.3.0";
+inline constexpr const char* kInputVersion = "1.4.0";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -127,6 +127,11 @@ enum class GamepadTrigger { Left, Right };
 
 enum class InputDevice { None, KeyboardMouse, Gamepad };
 
+struct Axis2 {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
 struct InputSettings {
     float mouseSensitivity = input_detail::kDefaultMouseSensitivity;
     bool invertMouseY = false;
@@ -211,6 +216,12 @@ public:
         uint32_t code = 0;
         float threshold = input_detail::kDefaultAxisThreshold;  // for Source::Axis
         float direction = input_detail::kDefaultAxisDirection;  // +1 or -1 for Source::Axis
+
+        bool operator==(const Binding& o) const {
+            return source == o.source && code == o.code &&
+                   threshold == o.threshold && direction == o.direction;
+        }
+        bool operator!=(const Binding& o) const { return !(*this == o); }
     };
 
     using ActionId = uint32_t;
@@ -227,6 +238,7 @@ public:
     void BindChord(ActionId action, std::initializer_list<uint32_t> keys) {
         BindChord(action, std::vector<uint32_t>(keys));
     }
+    void Bind(ActionId action, const Binding& binding);
     void Clear();
     void ClearAction(ActionId action);
     // Replace all bindings of an action (used by runtime rebinding).
@@ -288,6 +300,8 @@ public:
     bool AnyKeyDown() const;
     bool AnyKeyPressed() const;
     int HeldKeyCount() const;
+    bool AnyInputDown() const;
+    bool AnyInputPressed() const;
 
     // --- Mouse raw state ---
     void OnMouseDown(int button);
@@ -316,6 +330,9 @@ public:
     int RawMouseDX() const { return m_rawDX; }
     int RawMouseDY() const { return m_rawDY; }
     float WheelDelta() const { return m_wheelDelta; }
+    bool MouseMoved() const { return MouseDX() != 0 || MouseDY() != 0; }
+    bool WheelMoved() const { return m_wheelDelta != 0.0f; }
+    void SetMousePosition(int x, int y); // state only (does not move OS cursor)
     bool AnyMouseButtonDown() const;
     bool AnyMouseButtonPressed() const;
     int HeldMouseButtonCount() const;
@@ -373,6 +390,7 @@ public:
     void BindChord(ActionId action, std::initializer_list<uint32_t> keys) {
         BindChord(action, std::vector<uint32_t>(keys));
     }
+    void Bind(ActionId action, const Binding& binding);
     void ClearAction(ActionId action);
     void SetBindings(ActionId action, const std::vector<Binding>& bindings);
     const std::vector<Binding>& GetBindings(ActionId action) const;
@@ -385,6 +403,7 @@ public:
     // Analog strength: 0..1 from axis bindings, 1 for digital, 0 when idle.
     float ActionValue(ActionId action) const;
     float ActionValue(ActionId negative, ActionId positive) const;
+    Axis2 ActionVector(ActionId left, ActionId right, ActionId up, ActionId down) const;
     // Key sequence (combo): fires ActionPressed when keys are pressed in order
     // within maxGap seconds (e.g. double-tap {VK_LEFT, VK_LEFT}).
     void BindSequence(ActionId action, const std::vector<uint32_t>& keys,
@@ -569,6 +588,7 @@ const char* KeyName(uint32_t vk);
 const char* MouseButtonName(MouseButton button);
 const char* GamepadButtonName(GamepadButton button);
 const char* GamepadAxisName(GamepadAxis axis);
+std::string BindingName(const InputContext::Binding& binding);
 
 // ------------------------------------------------------------
 // Thread-safe facade over Input.
@@ -637,6 +657,8 @@ public:
     bool AnyKeyDown() const { return WithLock([](const Input& i) { return i.AnyKeyDown(); }); }
     bool AnyKeyPressed() const { return WithLock([](const Input& i) { return i.AnyKeyPressed(); }); }
     int HeldKeyCount() const { return WithLock([](const Input& i) { return i.HeldKeyCount(); }); }
+    bool AnyInputDown() const { return WithLock([](const Input& i) { return i.AnyInputDown(); }); }
+    bool AnyInputPressed() const { return WithLock([](const Input& i) { return i.AnyInputPressed(); }); }
 
     void UseRawMouse(bool enabled) { WithLock([enabled](Input& i) { i.UseRawMouse(enabled); }); }
     bool IsUsingRawMouse() const { return WithLock([](const Input& i) { return i.IsUsingRawMouse(); }); }
@@ -650,6 +672,9 @@ public:
     int RawMouseDX() const { return WithLock([](const Input& i) { return i.RawMouseDX(); }); }
     int RawMouseDY() const { return WithLock([](const Input& i) { return i.RawMouseDY(); }); }
     float WheelDelta() const { return WithLock([](const Input& i) { return i.WheelDelta(); }); }
+    bool MouseMoved() const { return WithLock([](const Input& i) { return i.MouseMoved(); }); }
+    bool WheelMoved() const { return WithLock([](const Input& i) { return i.WheelMoved(); }); }
+    void SetMousePosition(int x, int y) { WithLock([x, y](Input& i) { i.SetMousePosition(x, y); }); }
     bool AnyMouseButtonDown() const { return WithLock([](const Input& i) { return i.AnyMouseButtonDown(); }); }
     bool AnyMouseButtonPressed() const { return WithLock([](const Input& i) { return i.AnyMouseButtonPressed(); }); }
     int HeldMouseButtonCount() const { return WithLock([](const Input& i) { return i.HeldMouseButtonCount(); }); }
@@ -712,6 +737,7 @@ public:
     void BindChord(ActionId a, const std::vector<uint32_t>& keys) {
         WithLock([a, &keys](Input& i) { i.BindChord(a, keys); });
     }
+    void Bind(ActionId a, const Binding& b) { WithLock([a, &b](Input& i) { i.Bind(a, b); }); }
     void ClearAction(ActionId a) { WithLock([a](Input& i) { i.ClearAction(a); }); }
     void SetBindings(ActionId a, const std::vector<Binding>& bindings) {
         WithLock([a, &bindings](Input& i) { i.SetBindings(a, bindings); });
@@ -731,6 +757,9 @@ public:
     float ActionValue(ActionId a) const { return WithLock([a](const Input& i) { return i.ActionValue(a); }); }
     float ActionValue(ActionId neg, ActionId pos) const {
         return WithLock([neg, pos](const Input& i) { return i.ActionValue(neg, pos); });
+    }
+    Axis2 ActionVector(ActionId left, ActionId right, ActionId up, ActionId down) const {
+        return WithLock([left, right, up, down](const Input& i) { return i.ActionVector(left, right, up, down); });
     }
     float ActionHoldTime(ActionId a) const {
         return WithLock([a](const Input& i) { return i.ActionHoldTime(a); });
