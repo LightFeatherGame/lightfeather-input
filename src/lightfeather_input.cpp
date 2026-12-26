@@ -423,9 +423,7 @@ bool Input::AnyInputDown() const {
 bool Input::AnyInputPressed() const {
     if (AnyKeyPressed() || AnyMouseButtonPressed()) return true;
     for (int i = 0; i < MaxGamepads; ++i) {
-        const auto& gp = m_gamepads[i];
-        if (!gp.connected) continue;
-        if (gp.buttons & ~gp.prevButtons) return true;
+        if (m_gamepads[i].connected && m_gamepads[i].AnyButtonPressed()) return true;
     }
     return false;
 }

@@ -332,6 +332,11 @@ bool Input::AnyGamepadButtonDown(int index) const {
     return gp.connected && gp.AnyButtonDown();
 }
 
+bool Input::AnyGamepadButtonPressed(int index) const {
+    const auto& gp = GetGamepad(index);
+    return gp.connected && gp.AnyButtonPressed();
+}
+
 float Input::GamepadAxisValue(GamepadAxis axis, int index) const {
     return GetGamepad(index).AxisValue(axis);
 }

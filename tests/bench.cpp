@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.5.1");
+    assert(std::string(kInputVersion) == "1.5.2");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -418,6 +418,25 @@ int main() {
         c.OnKeyDown(VK_RETURN);
         c.OnKeyDown('W');
         assert(!c.IsActionDown(1) && !c.IsActionDown(2));
+    }
+
+    // --- v1.5.2: mouse delta clear / gamepad any-button-pressed helper ---
+    {
+        Input m;
+        m.BeginFrame();
+        m.OnMouseWheel(2.0f);
+        m.OnRawMouseMove(5, 6); // raw mode off => ignored, so test state-only clear path
+        m.SetMousePosition(10, 20);
+        m.ClearMouseDelta();
+        assert(m.MouseDX() == 0 && m.MouseDY() == 0 && m.WheelDelta() == 0.0f);
+        assert(m.MouseX() == 10 && m.MouseY() == 20);
+
+        GamepadState gp;
+        gp.buttons = (uint16_t)GamepadButton::A;
+        gp.prevButtons = 0;
+        assert(gp.AnyButtonPressed());
+        gp.prevButtons = gp.buttons;
+        assert(!gp.AnyButtonPressed());
     }
 
     // --- v1.4.0: binding helpers, action vector, any-input/mouse state helpers ---

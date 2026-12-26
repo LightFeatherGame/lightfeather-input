@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.1";
+inline constexpr const char* kInputVersion = "1.5.2";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -180,6 +180,7 @@ struct GamepadState {
                          float direction = input_detail::kDefaultAxisDirection) const;
 
     bool AnyButtonDown() const { return buttons != 0; }
+    bool AnyButtonPressed() const { return (buttons & static_cast<uint16_t>(~prevButtons)) != 0; }
     // Radial magnitude of a stick pair (0..1, clamped).
     float StickMagnitude(GamepadAxis xAxis, GamepadAxis yAxis) const;
     float LeftStickMagnitude() const { return StickMagnitude(GamepadAxis::LeftX, GamepadAxis::LeftY); }
@@ -333,6 +334,7 @@ public:
     bool MouseMoved() const { return MouseDX() != 0 || MouseDY() != 0; }
     bool WheelMoved() const { return m_wheelDelta != 0.0f; }
     void SetMousePosition(int x, int y); // state only (does not move OS cursor)
+    void ClearMouseDelta() { m_mouseDX = m_mouseDY = m_rawDX = m_rawDY = 0; m_wheelDelta = 0.0f; }
     bool AnyMouseButtonDown() const;
     bool AnyMouseButtonPressed() const;
     int HeldMouseButtonCount() const;
@@ -463,6 +465,7 @@ public:
     int ConnectedGamepadCount() const;
     int FirstConnectedGamepadIndex() const;
     bool AnyGamepadButtonDown(int index = 0) const;
+    bool AnyGamepadButtonPressed(int index = 0) const;
     float GamepadAxisValue(GamepadAxis axis, int index = 0) const;
     bool SetVibration(int index, float leftMotor, float rightMotor);
     // Fades motors linearly to zero over duration seconds (updated by Tick).
@@ -677,6 +680,7 @@ public:
     bool MouseMoved() const { return WithLock([](const Input& i) { return i.MouseMoved(); }); }
     bool WheelMoved() const { return WithLock([](const Input& i) { return i.WheelMoved(); }); }
     void SetMousePosition(int x, int y) { WithLock([x, y](Input& i) { i.SetMousePosition(x, y); }); }
+    void ClearMouseDelta() { WithLock([](Input& i) { i.ClearMouseDelta(); }); }
     bool AnyMouseButtonDown() const { return WithLock([](const Input& i) { return i.AnyMouseButtonDown(); }); }
     bool AnyMouseButtonPressed() const { return WithLock([](const Input& i) { return i.AnyMouseButtonPressed(); }); }
     int HeldMouseButtonCount() const { return WithLock([](const Input& i) { return i.HeldMouseButtonCount(); }); }
@@ -838,6 +842,9 @@ public:
     }
     bool AnyGamepadButtonDown(int index = 0) const {
         return WithLock([index](const Input& i) { return i.AnyGamepadButtonDown(index); });
+    }
+    bool AnyGamepadButtonPressed(int index = 0) const {
+        return WithLock([index](const Input& i) { return i.AnyGamepadButtonPressed(index); });
     }
     float GamepadAxisValue(GamepadAxis axis, int index = 0) const {
         return WithLock([axis, index](const Input& i) { return i.GamepadAxisValue(axis, index); });

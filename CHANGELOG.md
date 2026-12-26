@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.2] - 2026-12-26
+
+### Added
+- `GamepadState::AnyButtonPressed()`, `Input::AnyGamepadButtonPressed()`, `ThreadSafeInput::AnyGamepadButtonPressed()`.
+- `Input::ClearMouseDelta()` / `ThreadSafeInput::ClearMouseDelta()` (сбрасывает DX/DY/wheel, позицию не трогает).
+
+### Changed
+- `AnyInputPressed()` использует единый gamepad-pressed helper.
+- Версия API/CMake обновлена до 1.5.2.
+
 ## [1.5.1] - 2026-12-26
 
 ### Added
