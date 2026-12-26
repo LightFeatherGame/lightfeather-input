@@ -19,6 +19,7 @@ constexpr const char* kSourceMouse = "mouse";
 constexpr const char* kSourceGamepad = "pad";
 constexpr const char* kSourceAxis = "axis";
 constexpr const char* kSourceChord = "chord";
+constexpr const char* kSourceSeq = "seq";
 constexpr char kCommentPrefix = '#';
 
 // --- Value ranges ---
@@ -1092,7 +1093,7 @@ std::string Input::SerializeBindings() const {
         }
     }
     for (const auto& seq : m_sequences) {
-        out << "seq " << seq.action << ' ' << seq.maxGap;
+        out << kSourceSeq << ' ' << seq.action << ' ' << seq.maxGap;
         for (uint32_t vk : seq.keys) out << ' ' << vk;
         out << '\n';
     }
@@ -1109,7 +1110,7 @@ bool Input::DeserializeBindings(const std::string& text) {
         std::istringstream ls(line);
         std::string ctx, actionStr, src;
         if (!(ls >> ctx >> actionStr >> src)) continue;
-        if (ctx == "seq") {
+        if (ctx == kSourceSeq) {
             // Format: seq <action> <maxGap> <k1> <k2> ...
             unsigned int action = 0;
             float maxGap = input_detail::kDefaultSequenceMaxGap;

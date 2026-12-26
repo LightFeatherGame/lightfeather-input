@@ -1,5 +1,5 @@
 # lightfeather-input
-> **Версия 1.5.6** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
+> **Версия 1.5.7** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml)
 

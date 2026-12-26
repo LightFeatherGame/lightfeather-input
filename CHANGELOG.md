@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.7] - 2026-12-26
+
+### Changed
+- Рефакторинг: убран хардкод токена sequence (`seq`) в сериализации/парсинге биндингов, добавлен `ValidPadIndex()` для проверок индекса геймпада.
+- Версия API/CMake обновлена до 1.5.7.
+
 ## [1.5.6] - 2026-12-26
 
 ### Fixed

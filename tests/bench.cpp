@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.5.6");
+    assert(std::string(kInputVersion) == "1.5.7");
     {
         Input e;
         e.BeginFrame(0.25f);

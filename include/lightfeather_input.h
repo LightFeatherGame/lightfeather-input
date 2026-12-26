@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.6";
+inline constexpr const char* kInputVersion = "1.5.7";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.

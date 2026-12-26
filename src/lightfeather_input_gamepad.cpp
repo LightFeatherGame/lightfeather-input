@@ -40,6 +40,10 @@ constexpr size_t kFirstPovIndex = 0;
 constexpr size_t kLeftSliderIndex = 0;
 constexpr size_t kRightSliderIndex = 1;
 
+bool ValidPadIndex(int index) {
+    return index >= 0 && index < Input::MaxGamepads;
+}
+
 // Slot indices of GamepadState axes / m_diPrevAxes (matches GamepadAxis order).
 enum class DiAxisIndex : size_t {
     LeftX = 0, LeftY = 1, RightX = 2, RightY = 3,
@@ -306,12 +310,12 @@ float GamepadState::StickMagnitude(GamepadAxis xAxis, GamepadAxis yAxis) const {
 // ------------------------------------------------------------
 const GamepadState& Input::GetGamepad(int index) const {
     static const GamepadState empty;
-    if (index < 0 || index >= MaxGamepads) return empty;
+    if (!ValidPadIndex(index)) return empty;
     return m_gamepads[index];
 }
 
 bool Input::IsGamepadConnected(int index) const {
-    return index >= 0 && index < MaxGamepads && m_gamepads[index].connected;
+    return ValidPadIndex(index) && m_gamepads[index].connected;
 }
 
 bool Input::IsAnyGamepadConnected() const {
@@ -350,7 +354,7 @@ float Input::GamepadAxisValue(GamepadAxis axis, int index) const {
 
 bool Input::SetVibration(int index, float leftMotor, float rightMotor) {
     const auto& api = XInput();
-    if (!api.setState || index < 0 || index >= MaxGamepads) return false;
+    if (!api.setState || !ValidPadIndex(index)) return false;
     leftMotor = (std::max)(input_detail::kAxisMin, (std::min)(leftMotor, input_detail::kAxisMax));
     rightMotor = (std::max)(input_detail::kAxisMin, (std::min)(rightMotor, input_detail::kAxisMax));
     XPadVibration vib;
@@ -370,7 +374,7 @@ bool Input::SetVibration(int index, float leftMotor, float rightMotor) {
 }
 
 bool Input::SetVibrationTimed(int index, float leftMotor, float rightMotor, float duration) {
-    if (index < 0 || index >= MaxGamepads) return false;
+    if (!ValidPadIndex(index)) return false;
     if (duration <= 0.0f) return SetVibration(index, 0.0f, 0.0f);
     const bool ok = SetVibration(index, leftMotor, rightMotor);
     if (ok) {
@@ -383,7 +387,7 @@ bool Input::SetVibrationTimed(int index, float leftMotor, float rightMotor, floa
 }
 
 bool Input::IsVibrating(int index) const {
-    if (index < 0 || index >= MaxGamepads) return false;
+    if (!ValidPadIndex(index)) return false;
     return (m_rumbleMask & (1u << index)) != 0;
 }
 
