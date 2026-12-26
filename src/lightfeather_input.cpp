@@ -317,6 +317,7 @@ void Input::SetTextLimit(size_t maxLength) {
 
 void Input::OnKeyDown(uint32_t vk) {
     if (vk >= KeyCount) return;
+    m_lastDevice = InputDevice::KeyboardMouse;
     if (!m_keys[vk]) {
         m_prevPressTime[vk] = m_lastPressTime[vk];
         m_lastPressTime[vk] = m_clock;
@@ -334,6 +335,7 @@ void Input::OnKeyDown(uint32_t vk) {
 
 void Input::OnKeyUp(uint32_t vk) {
     if (vk >= KeyCount) return;
+    m_lastDevice = InputDevice::KeyboardMouse;
     m_keys[vk] = false;
     PushEvent(InputEvent::Type::KeyUp, vk);
     InvalidateActionCache();
@@ -379,6 +381,13 @@ bool Input::AnyMouseButtonDown() const {
     return false;
 }
 
+bool Input::AnyMouseButtonPressed() const {
+    for (int i = 0; i < MouseButtonCount; ++i) {
+        if (m_mouse[i] && !m_prevMouse[i]) return true;
+    }
+    return false;
+}
+
 int Input::HeldMouseButtonCount() const {
     int count = 0;
     for (int i = 0; i < MouseButtonCount; ++i) count += m_mouse[i] ? 1 : 0;
@@ -387,6 +396,7 @@ int Input::HeldMouseButtonCount() const {
 
 void Input::OnMouseDown(int button) {
     if (button < 0 || button >= MouseButtonCount) return;
+    m_lastDevice = InputDevice::KeyboardMouse;
     m_mouse[button] = true;
     PushEvent(InputEvent::Type::MouseDown, (uint32_t)button);
     InvalidateActionCache();
@@ -394,6 +404,7 @@ void Input::OnMouseDown(int button) {
 
 void Input::OnMouseUp(int button) {
     if (button < 0 || button >= MouseButtonCount) return;
+    m_lastDevice = InputDevice::KeyboardMouse;
     m_mouse[button] = false;
     PushEvent(InputEvent::Type::MouseUp, (uint32_t)button);
     InvalidateActionCache();
@@ -410,6 +421,7 @@ void Input::OnMouseMove(int x, int y) {
         m_relativeLastY = y;
         // With raw input the WM_INPUT deltas are authoritative; don't double count.
         if (!m_useRawMouse) {
+            if (dx != 0 || dy != 0) m_lastDevice = InputDevice::KeyboardMouse;
             m_mouseDX += dx;
             m_mouseDY += dy;
             PushEvent(InputEvent::Type::MouseMove, 0, dx, dy);
@@ -427,8 +439,11 @@ void Input::OnMouseMove(int x, int y) {
     }
 
     if (m_mouseX != 0 || m_mouseY != 0 || (x == 0 && y == 0)) {
-        m_mouseDX += (int)((x - m_mouseX) * sens);
-        m_mouseDY += (int)((y - m_mouseY) * sens * invY);
+        const int dx = (int)((x - m_mouseX) * sens);
+        const int dy = (int)((y - m_mouseY) * sens * invY);
+        if (dx != 0 || dy != 0) m_lastDevice = InputDevice::KeyboardMouse;
+        m_mouseDX += dx;
+        m_mouseDY += dy;
     }
     m_mouseX = x;
     m_mouseY = y;
@@ -436,12 +451,14 @@ void Input::OnMouseMove(int x, int y) {
 }
 
 void Input::OnMouseWheel(float delta) {
+    m_lastDevice = InputDevice::KeyboardMouse;
     m_wheelDelta += delta;
     PushEvent(InputEvent::Type::MouseWheel, 0, 0, 0, (int)delta, delta);
 }
 
 void Input::OnRawMouseMove(int dx, int dy) {
     if (!m_useRawMouse) return;
+    if (dx != 0 || dy != 0) m_lastDevice = InputDevice::KeyboardMouse;
     const float sens = m_settings.mouseSensitivity;
     const float invY = m_settings.invertMouseY ? input_detail::kInvertYScale : input_detail::kNormalYScale;
     const int sx = (int)(dx * sens);
@@ -478,6 +495,7 @@ void Input::EnableRelativeMouse(void* hwnd, bool enable) {
 }
 
 void Input::OnChar(wchar_t ch) {
+    m_lastDevice = InputDevice::KeyboardMouse;
     if (ch == kBackspaceChar) {
         if (m_textCursor > 0) {
             m_text.erase(m_textCursor - 1, kTextEraseCount);
@@ -649,6 +667,16 @@ void Input::BindAxis(ActionId action, GamepadAxis axis, float threshold, float d
 void Input::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
     AddContext(kDefaultContextName).BindChord(action, keys);
     InvalidateActionCache();
+}
+void Input::ClearAction(ActionId action) { AddContext(kDefaultContextName).ClearAction(action); InvalidateActionCache(); }
+void Input::SetBindings(ActionId action, const std::vector<Binding>& bindings) {
+    AddContext(kDefaultContextName).SetBindings(action, bindings);
+    InvalidateActionCache();
+}
+const std::vector<Input::Binding>& Input::GetBindings(ActionId action) const {
+    static const std::vector<Binding> empty;
+    const auto it = m_contexts.find(kDefaultContextName);
+    return it == m_contexts.end() ? empty : it->second.GetBindings(action);
 }
 void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); InvalidateActionCache(); }
 
@@ -1107,6 +1135,7 @@ void Input::Reset() {
     m_relativeLastX = m_relativeLastY = 0;
     m_text.clear();
     m_textCursor = 0;
+    m_lastDevice = InputDevice::None;
     for (auto& seq : m_sequences) {
         seq.progress = 0;
         seq.triggered = false;
@@ -1204,9 +1233,13 @@ const char* KeyName(uint32_t vk) {
     case VK_OEM_7: return "'";
     default: break;
     }
-    static thread_local char single[2];
-    if (vk >= '0' && vk <= '9') { single[0] = (char)vk; single[1] = '\0'; return single; }
-    if (vk >= 'A' && vk <= 'Z') { single[0] = (char)vk; single[1] = '\0'; return single; }
+    static const char* kDigits[] = { "0","1","2","3","4","5","6","7","8","9" };
+    static const char* kLetters[] = {
+        "A","B","C","D","E","F","G","H","I","J","K","L","M",
+        "N","O","P","Q","R","S","T","U","V","W","X","Y","Z"
+    };
+    if (vk >= '0' && vk <= '9') return kDigits[vk - '0'];
+    if (vk >= 'A' && vk <= 'Z') return kLetters[vk - 'A'];
     static thread_local char unknown[16];
     std::snprintf(unknown, sizeof(unknown), "VK_%u", vk);
     return unknown;

@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.2.0");
+    assert(std::string(kInputVersion) == "1.3.0");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -318,6 +318,8 @@ int main() {
     // --- v1.1.0: names and gamepad helpers ---
     assert(std::string(KeyName(VK_SPACE)) == "Space");
     assert(std::string(KeyName('A')) == "A");
+    assert(std::string(KeyName('B')) == "B"); // stable distinct pointers/values
+    assert(std::string(KeyName('0')) == "0");
     assert(KeyName(0) != nullptr);
     assert(std::string(MouseButtonName(MouseButton::Middle)) == "MMB");
     assert(std::string(GamepadButtonName(GamepadButton::A)) == "A");
@@ -369,6 +371,51 @@ int main() {
         assert(m.ActiveContextName() == "default" && m.ContextStackDepth() == 1);
         assert(!m.SetActiveContext("missing"));
         assert(!m.PopContext("missing"));
+    }
+
+    // --- v1.3.0: last device, time, gamepad/query helpers, default-context action API ---
+    {
+        Input d;
+        assert(d.LastInputDevice() == InputDevice::None);
+        assert(d.Time() == 0.0f);
+        d.BeginFrame(0.5f);
+        assert(d.Time() == 0.5f);
+        d.OnKeyDown('A');
+        assert(d.LastInputDevice() == InputDevice::KeyboardMouse);
+        d.Reset();
+        assert(d.LastInputDevice() == InputDevice::None);
+        d.OnMouseDown((int)MouseButton::Left);
+        assert(d.LastInputDevice() == InputDevice::KeyboardMouse);
+    }
+    {
+        Input d;
+        d.BeginFrame();
+        d.OnMouseDown((int)MouseButton::Left);
+        assert(d.AnyMouseButtonPressed());
+        d.BeginFrame();
+        assert(!d.AnyMouseButtonPressed());
+        assert(d.AnyMouseButtonDown());
+    }
+    {
+        Input g;
+        assert(!g.IsGamepadConnected(0));
+        assert(g.ConnectedGamepadCount() == 0);
+        assert(g.FirstConnectedGamepadIndex() == -1);
+        assert(!g.AnyGamepadButtonDown(0));
+    }
+    {
+        Input a;
+        a.Bind(1, 'W');
+        a.Bind(1, 'E');
+        auto bs = a.GetBindings(1);
+        assert(bs.size() == 2);
+        a.ClearAction(1);
+        assert(a.GetBindings(1).empty());
+        a.SetBindings(2, { { Input::Binding::Source::Key, 'Q', 0.0f, 1.0f } });
+        assert(a.GetBindings(2).size() == 1);
+        a.BeginFrame();
+        a.OnKeyDown('Q');
+        assert(a.IsActionDown(2));
     }
 
     // --- v1.2.0: flat action buffer / vibration state / radial setting ---

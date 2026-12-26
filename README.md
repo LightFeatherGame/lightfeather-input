@@ -1,5 +1,5 @@
 # lightfeather-input
-> **Версия 1.2.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
+> **Версия 1.3.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-input/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-input/actions/workflows/build.yml)
 
@@ -37,10 +37,10 @@
 
 ## Возможности
 - **Клавиатура**: `IsDown`, `WasPressed`, `WasReleased`, `HoldTime`, `WasDoublePressed`, `WasRepeated`, `AnyKeyDown`, `AnyKeyPressed`, `HeldKeyCount`
-- **Мышь**: 5 кнопок (в т.ч. `X1`/`X2`), позиция и перемещение за кадр (`MouseX/Y`, `MouseDX/DY`), колесо, `AnyMouseButtonDown`, `HeldMouseButtonCount`
+- **Мышь**: 5 кнопок (в т.ч. `X1`/`X2`), позиция и перемещение за кадр (`MouseX/Y`, `MouseDX/DY`), колесо, `AnyMouseButtonDown`, `AnyMouseButtonPressed`, `HeldMouseButtonCount`
 - **Raw Input**: `OnRawMouseMove(dx, dy)` / `UseRawMouse(true)` — точные дельты из `WM_INPUT`, не зависят от клиппинга курсора и pointer lock (движок регистрирует raw mouse и передаёт события); в событиях mouse-move/wheel сохраняются реальные дельты/значения
 - **Текст**: `OnChar` / `ConsumeText` с курсором: `SetText`, `Text`, `TextCursor`, `MoveTextCursor`, `DeleteTextAtCursor`, `InsertText` (backspace/delete работают в позиции курсора), лимит длины `InputSettings::maxTextLength` / `SetTextLimit`
-- **Actions / Bindings**: привязка клавиш, кнопок мыши, кнопок/осей/триггеров геймпада к логическим действиям (`Bind`, `BindAxis`, `BindChord`, `ClearAction`, `SetBindings`, `GetBindings`, `GetChords`, `IsActionDown`, `ActionPressed`, `ActionReleased`, `ActionAxis`, `ActionHoldTime`, `ActionRepeated`, `WasActionDoublePressed`)
+- **Actions / Bindings**: привязка клавиш, кнопок мыши, кнопок/осей/триггеров геймпада к логическим действиям (`Bind`, `BindAxis`, `BindChord`, `ClearAction`, `SetBindings`, `GetBindings`, `GetChords`, `IsActionDown`, `ActionPressed`, `ActionReleased`, `ActionAxis`, `ActionHoldTime`, `ActionRepeated`, `WasActionDoublePressed`); удобные обёртки на `Input` для default-context (`ClearAction/SetBindings/GetBindings`)
 - **Контексты**: `InputContext`, стек контекстов (`AddContext`, `GetContext`, `RemoveContext`, `PushContext`, `PushContextUnique`, `SetActiveContext`, `PopContext`, `PopContext(name)`, `ClearContexts`, `ActiveContextName`, `ActiveContext`, `IsContextActive`, `ContextStackDepth`) — отдельные биндинги для меню, геймплея, диалогов; приоритет у верхнего контекста
 - **Комбинации клавиш (chords)**: `BindChord(action, {VK_CONTROL, 'M'})` (и на `Input`, и на `InputContext`) — срабатывает, когда все клавиши удержаны
 - **Аналоговые привязки**: `BindAxis(action, GamepadAxis::LeftY, 0.5f, -1.0f)`, `Bind(action, GamepadTrigger::Right, 0.35f)` — превращают стик/триггер в цифровое действие с порогом
@@ -52,7 +52,8 @@
 - **Настройки**: `InputSettings` / `SetSettings` — чувствительность и инверсия мыши, мёртвая зона/чувствительность геймпада, `invertGamepadY`, `radialGamepadDeadZone`, `maxTextLength`
 - **Относительная мышь (pointer lock)**: `EnableRelativeMouse(hwnd, true)` — курсор скрыт и центрирован, `MouseDX/DY` отдают дельту (для FPS-камеры); курсор рецентрируется только при заметном дрейфе
 - **Очередь событий**: `PollEvents()` / `PollEventsInto()` / `PeekEventsInto()` (`KeyDown/Up`, `MouseDown/Up/Move/Wheel`, `Char`, `GamepadConnected/Disconnected`, `GamepadButtonDown/Up`, `GamepadAxis`; каждое событие несёт `time`), ограничена 1024 событиями
-- **Геймпад**: XInput (до 4 устройств, стики с мёртвой зоной, триггеры, кнопки, вибрация `SetVibration`/`SetVibrationTimed`/`IsVibrating`), `GamepadState::AnyButtonDown`, `StickMagnitude`/`LeftStickMagnitude`/`RightStickMagnitude`, опциональная радиальная мёртвая зона (`radialGamepadDeadZone`), загрузка `xinput1_4.dll` без import-библиотеки
+- **Состояние источника**: `Time()`, `LastInputDevice()` (`KeyboardMouse` / `Gamepad` / `None`) — удобно для переключения подсказок UI
+- **Геймпад**: XInput (до 4 устройств, стики с мёртвой зоной, триггеры, кнопки, вибрация `SetVibration`/`SetVibrationTimed`/`IsVibrating`), `GamepadState::AnyButtonDown`, `StickMagnitude`/`LeftStickMagnitude`/`RightStickMagnitude`, `IsGamepadConnected`, `ConnectedGamepadCount`, `FirstConnectedGamepadIndex`, `AnyGamepadButtonDown`, опциональная радиальная мёртвая зона (`radialGamepadDeadZone`), загрузка `xinput1_4.dll` без import-библиотеки
 - **DirectInput fallback** (v0.8): если XInput-геймпада нет, `SetWindowHandle(hwnd)` + автоматическое перечисление первого подключённого DirectInput-устройства (`PollDirectInput`). Понимает оси/слайдеры/POV и раскладку DualShock 3 (Cross→A, Circle→B, Square→X, Triangle→Y, L1/R1, L2/R2, Select/Start, D-Pad), для остальных устройств — общий Xbox-подобный порядок кнопок. Позволяет использовать DS3 через HID-режим (DsHidMini и т.п.) без эмуляции XInput; кнопки всё равно можно переназначить через контексты.
 
 ## Система координат

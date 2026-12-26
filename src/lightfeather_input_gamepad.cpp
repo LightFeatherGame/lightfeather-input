@@ -310,6 +310,28 @@ const GamepadState& Input::GetGamepad(int index) const {
     return m_gamepads[index];
 }
 
+bool Input::IsGamepadConnected(int index) const {
+    return index >= 0 && index < MaxGamepads && m_gamepads[index].connected;
+}
+
+int Input::ConnectedGamepadCount() const {
+    int count = 0;
+    for (int i = 0; i < MaxGamepads; ++i) count += m_gamepads[i].connected ? 1 : 0;
+    return count;
+}
+
+int Input::FirstConnectedGamepadIndex() const {
+    for (int i = 0; i < MaxGamepads; ++i) {
+        if (m_gamepads[i].connected) return i;
+    }
+    return -1;
+}
+
+bool Input::AnyGamepadButtonDown(int index) const {
+    const auto& gp = GetGamepad(index);
+    return gp.connected && gp.AnyButtonDown();
+}
+
 float Input::GamepadAxisValue(GamepadAxis axis, int index) const {
     return GetGamepad(index).AxisValue(axis);
 }
@@ -618,6 +640,7 @@ void Input::EmitGamepadEvents(int index, uint16_t prevButtons, const float prevA
     for (const auto& map : kXInputButtons) {
         const uint16_t mask = (uint16_t)map.button;
         if (changed & mask) {
+            m_lastDevice = InputDevice::Gamepad;
             PushEvent((gp.buttons & mask) ? InputEvent::Type::GamepadButtonDown
                                           : InputEvent::Type::GamepadButtonUp,
                       (uint32_t)map.button, index);
@@ -628,6 +651,7 @@ void Input::EmitGamepadEvents(int index, uint16_t prevButtons, const float prevA
     };
     for (int a = 0; a < GamepadAxisCount; ++a) {
         if (std::abs(axes[a] - prevAxes[a]) > kAxisEventThreshold) {
+            m_lastDevice = InputDevice::Gamepad;
             PushEvent(InputEvent::Type::GamepadAxis, (uint32_t)a, index, 0, 0, axes[a]);
         }
     }

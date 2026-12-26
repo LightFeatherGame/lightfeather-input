@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.2.0";
+inline constexpr const char* kInputVersion = "1.3.0";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -124,6 +124,8 @@ enum class GamepadAxis {
 };
 
 enum class GamepadTrigger { Left, Right };
+
+enum class InputDevice { None, KeyboardMouse, Gamepad };
 
 struct InputSettings {
     float mouseSensitivity = input_detail::kDefaultMouseSensitivity;
@@ -269,6 +271,8 @@ public:
     void BeginFrame();
     void Tick(float dt);
     void BeginFrame(float dt) { BeginFrame(); Tick(dt); }
+    float Time() const { return m_clock; }
+    InputDevice LastInputDevice() const { return m_lastDevice; }
 
     // --- Keyboard raw state ---
     void OnKeyDown(uint32_t vk);
@@ -313,6 +317,7 @@ public:
     int RawMouseDY() const { return m_rawDY; }
     float WheelDelta() const { return m_wheelDelta; }
     bool AnyMouseButtonDown() const;
+    bool AnyMouseButtonPressed() const;
     int HeldMouseButtonCount() const;
 
     // Relative mouse (pointer lock) for FPS-style camera control
@@ -368,6 +373,9 @@ public:
     void BindChord(ActionId action, std::initializer_list<uint32_t> keys) {
         BindChord(action, std::vector<uint32_t>(keys));
     }
+    void ClearAction(ActionId action);
+    void SetBindings(ActionId action, const std::vector<Binding>& bindings);
+    const std::vector<Binding>& GetBindings(ActionId action) const;
     void ClearBindings();
 
     bool IsActionDown(ActionId action) const;
@@ -431,6 +439,10 @@ public:
     void SetWindowHandle(void* hwnd);
     bool IsUsingDirectInput() const { return m_diConnected; }
     const GamepadState& GetGamepad(int index = 0) const;
+    bool IsGamepadConnected(int index = 0) const;
+    int ConnectedGamepadCount() const;
+    int FirstConnectedGamepadIndex() const;
+    bool AnyGamepadButtonDown(int index = 0) const;
     float GamepadAxisValue(GamepadAxis axis, int index = 0) const;
     bool SetVibration(int index, float leftMotor, float rightMotor);
     // Fades motors linearly to zero over duration seconds (updated by Tick).
@@ -515,6 +527,7 @@ private:
     InputSettings m_settings;
     std::wstring m_text;
     size_t m_textCursor = 0;
+    InputDevice m_lastDevice = InputDevice::None;
     std::vector<SequenceState> m_sequences;
     InputEvent m_eventBuffer[EventCapacity];
     size_t m_eventHead = 0;
@@ -598,6 +611,8 @@ public:
     void BeginFrame() { WithLock([](Input& i) { i.BeginFrame(); }); }
     void Tick(float dt) { WithLock([dt](Input& i) { i.Tick(dt); }); }
     void BeginFrame(float dt) { WithLock([dt](Input& i) { i.BeginFrame(dt); }); }
+    float Time() const { return WithLock([](const Input& i) { return i.Time(); }); }
+    InputDevice LastInputDevice() const { return WithLock([](const Input& i) { return i.LastInputDevice(); }); }
 
     // --- Raw input ---
     void OnKeyDown(uint32_t vk) { WithLock([vk](Input& i) { i.OnKeyDown(vk); }); }
@@ -636,6 +651,7 @@ public:
     int RawMouseDY() const { return WithLock([](const Input& i) { return i.RawMouseDY(); }); }
     float WheelDelta() const { return WithLock([](const Input& i) { return i.WheelDelta(); }); }
     bool AnyMouseButtonDown() const { return WithLock([](const Input& i) { return i.AnyMouseButtonDown(); }); }
+    bool AnyMouseButtonPressed() const { return WithLock([](const Input& i) { return i.AnyMouseButtonPressed(); }); }
     int HeldMouseButtonCount() const { return WithLock([](const Input& i) { return i.HeldMouseButtonCount(); }); }
 
     // --- Text ---
@@ -695,6 +711,13 @@ public:
     }
     void BindChord(ActionId a, const std::vector<uint32_t>& keys) {
         WithLock([a, &keys](Input& i) { i.BindChord(a, keys); });
+    }
+    void ClearAction(ActionId a) { WithLock([a](Input& i) { i.ClearAction(a); }); }
+    void SetBindings(ActionId a, const std::vector<Binding>& bindings) {
+        WithLock([a, &bindings](Input& i) { i.SetBindings(a, bindings); });
+    }
+    std::vector<Binding> GetBindings(ActionId a) const {
+        return WithLock([a](const Input& i) { return i.GetBindings(a); });
     }
     void ClearBindings() { WithLock([](Input& i) { i.ClearBindings(); }); }
 
@@ -773,6 +796,16 @@ public:
     // --- Gamepad ---
     GamepadState Gamepad(int index = 0) const {
         return WithLock([index](const Input& i) { return i.GetGamepad(index); });
+    }
+    bool IsGamepadConnected(int index = 0) const {
+        return WithLock([index](const Input& i) { return i.IsGamepadConnected(index); });
+    }
+    int ConnectedGamepadCount() const { return WithLock([](const Input& i) { return i.ConnectedGamepadCount(); }); }
+    int FirstConnectedGamepadIndex() const {
+        return WithLock([](const Input& i) { return i.FirstConnectedGamepadIndex(); });
+    }
+    bool AnyGamepadButtonDown(int index = 0) const {
+        return WithLock([index](const Input& i) { return i.AnyGamepadButtonDown(index); });
     }
     float GamepadAxisValue(GamepadAxis axis, int index = 0) const {
         return WithLock([axis, index](const Input& i) { return i.GamepadAxisValue(axis, index); });

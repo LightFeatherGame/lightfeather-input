@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.3.0] - 2026-12-26
+
+### Добавлено
+- `InputDevice` + `LastInputDevice()` и `Time()` (часы ввода).
+- `AnyMouseButtonPressed()`.
+- Удобные обёртки default-context на `Input`: `ClearAction`, `SetBindings`, `GetBindings`.
+- Хелперы геймпадов: `IsGamepadConnected`, `ConnectedGamepadCount`, `FirstConnectedGamepadIndex`, `AnyGamepadButtonDown`.
+- Forwarders в `ThreadSafeInput` для новых методов.
+
+### Исправлено
+- `KeyName()` для `A-Z`/`0-9` больше не возвращает общий thread-local буфер (исправлено затирание имени при повторных вызовах).
+
+### Изменено
+- Версия API/CMake обновлена до 1.3.0; тесты расширены.
+
 ## [1.2.0] - 2026-12-26
 
 ### Добавлено
