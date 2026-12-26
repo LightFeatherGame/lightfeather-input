@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.5.0";
+inline constexpr const char* kInputVersion = "1.5.1";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -395,6 +395,7 @@ public:
     void SetBindings(ActionId action, const std::vector<Binding>& bindings);
     const std::vector<Binding>& GetBindings(ActionId action) const;
     void ClearBindings();
+    void ClearAllBindings();
 
     bool IsActionDown(ActionId action) const;
     bool ActionPressed(ActionId action) const;
@@ -747,6 +748,7 @@ public:
         return WithLock([a](const Input& i) { return i.GetBindings(a); });
     }
     void ClearBindings() { WithLock([](Input& i) { i.ClearBindings(); }); }
+    void ClearAllBindings() { WithLock([](Input& i) { i.ClearAllBindings(); }); }
 
     // --- Actions ---
     bool IsActionDown(ActionId a) const { return WithLock([a](const Input& i) { return i.IsActionDown(a); }); }

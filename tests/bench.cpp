@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.5.0");
+    assert(std::string(kInputVersion) == "1.5.1");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -405,6 +405,19 @@ int main() {
         r.BeginFrame(); r.OnKeyDown('Q'); r.OnKeyUp('Q');
         r.BeginFrame(); r.OnKeyDown('Q');
         assert(r.ActionPressed(7));
+    }
+
+    // --- v1.5.1: clear all bindings/sequences across contexts ---
+    {
+        Input c;
+        c.AddContext("menu").Bind(1, VK_RETURN);
+        c.Bind(2, 'W');
+        c.BindSequence(3, { 'A', 'A' }, 0.3f);
+        c.ClearAllBindings();
+        c.BeginFrame();
+        c.OnKeyDown(VK_RETURN);
+        c.OnKeyDown('W');
+        assert(!c.IsActionDown(1) && !c.IsActionDown(2));
     }
 
     // --- v1.4.0: binding helpers, action vector, any-input/mouse state helpers ---

@@ -719,6 +719,11 @@ const std::vector<Input::Binding>& Input::GetBindings(ActionId action) const {
     return it == m_contexts.end() ? empty : it->second.GetBindings(action);
 }
 void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); InvalidateActionCache(); }
+void Input::ClearAllBindings() {
+    for (auto& kv : m_contexts) kv.second.Clear();
+    m_sequences.clear();
+    InvalidateActionCache();
+}
 
 void Input::InvalidateActionCache() const {
     if (++m_actionCacheStamp == 0) {
