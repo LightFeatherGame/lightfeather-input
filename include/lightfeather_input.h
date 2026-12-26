@@ -11,14 +11,16 @@
 #include <array>
 
 // ------------------------------------------------------------
-// LightFeather Input v1.1.0
+// LightFeather Input v1.2.0
 // Keyboard, mouse, text, action bindings, contexts/chords,
 // analog axis/trigger bindings, hold/repeat, input buffering,
 // binding capture + save/load, event queue, tunable sensitivity,
 // relative mouse, XInput gamepad.
 //
 // Performance: allocation-free event ring, resolved context stack,
-// O(1) direct-mapped per-frame action memo, idle-gamepad polling skip.
+// O(1) direct-mapped per-frame action memo and action timers,
+// flat action buffer, zero-allocation binding capture,
+// idle-gamepad polling skip.
 //
 // Coordinate convention: all axes are screen-space (+Y is DOWN),
 // matching window coordinates and MouseDX/MouseDY. XInput's native
@@ -26,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kInputVersion = "1.1.0";
+inline constexpr const char* kInputVersion = "1.2.0";
 
 // Internal defaults, flag bits and device masks shared by the .cpp files.
 // Named here so public API defaults stay readable without raw numeric literals.
@@ -74,6 +76,11 @@ constexpr uint8_t kActionFlagDown = 1 << 0;
 constexpr uint8_t kActionFlagPressed = 1 << 1;
 constexpr uint8_t kActionFlagReleased = 1 << 2;
 constexpr uint32_t kInitialActionCacheStamp = 1; // 0 means "unused entry"
+constexpr uint32_t kInvalidActionId = 0xFFFFFFFFu; // empty slot sentinel
+constexpr size_t kActionSlotCount = 256;          // power of two for direct mapping
+constexpr size_t kActionSlotMask = kActionSlotCount - 1;
+constexpr size_t kActionBufferCapacity = 64;     // flat, allocation-free press buffer
+constexpr int kRelativeRecenterSlop = 8;         // px of drift before resetting cursor
 
 // --- XInput button bit masks (XINPUT_GAMEPAD_* equivalents) ---
 constexpr uint16_t kXInputDPadUp = 0x0001;
@@ -126,6 +133,8 @@ struct InputSettings {
     // false (default): gamepad stick +Y = DOWN (screen-space, matches mouse/keys).
     // true: native XInput convention (+Y = UP).
     bool invertGamepadY = false;
+    // true: radial dead zone + clamp stick vector to unit length (smooth diagonals).
+    bool radialGamepadDeadZone = false;
     size_t maxTextLength = 0; // 0 = unlimited
 };
 
@@ -303,6 +312,8 @@ public:
     int RawMouseDX() const { return m_rawDX; }
     int RawMouseDY() const { return m_rawDY; }
     float WheelDelta() const { return m_wheelDelta; }
+    bool AnyMouseButtonDown() const;
+    int HeldMouseButtonCount() const;
 
     // Relative mouse (pointer lock) for FPS-style camera control
     void EnableRelativeMouse(void* hwnd, bool enable);
@@ -333,7 +344,13 @@ public:
     const InputContext* GetContext(const std::string& name) const;
     bool RemoveContext(const std::string& name);
     void PushContext(const std::string& name);
+    // Pushes only if the context is not already on the stack.
+    void PushContextUnique(const std::string& name);
+    // Replaces the stack with [default, name]; returns false if name is unknown.
+    bool SetActiveContext(const std::string& name);
     void PopContext();
+    // Pops up to and including the named context; returns false if not active.
+    bool PopContext(const std::string& name);
     void ClearContexts();
     std::string ActiveContextName() const;
     const InputContext* ActiveContext() const;
@@ -416,6 +433,9 @@ public:
     const GamepadState& GetGamepad(int index = 0) const;
     float GamepadAxisValue(GamepadAxis axis, int index = 0) const;
     bool SetVibration(int index, float leftMotor, float rightMotor);
+    // Fades motors linearly to zero over duration seconds (updated by Tick).
+    bool SetVibrationTimed(int index, float leftMotor, float rightMotor, float duration);
+    bool IsVibrating(int index = 0) const;
     void StopVibration(int index = 0) { SetVibration(index, 0.0f, 0.0f); }
     // Stops only pads whose motors were actually started.
     void StopAllVibration();
@@ -428,6 +448,7 @@ private:
     void PushEvent(InputEvent::Type type, uint32_t code = 0, int x = 0, int y = 0,
                    int delta = 0, float value = 0.0f);
     void PollGamepads(float dt);
+    void UpdateVibration(float dt);
     void PollDirectInput(bool rescan);
     bool InitDirectInput();
     void EmitGamepadEvents(int index, uint16_t prevButtons, const float prevAxes[6]);
@@ -436,6 +457,15 @@ private:
     uint8_t ActionFlags(ActionId action) const;
     void InvalidateActionCache() const;
     void UpdateSequences(uint32_t vk);
+    struct ActionTiming {
+        ActionId id = input_detail::kInvalidActionId;
+        float downTime = input_detail::kNeverPressed;
+        float repeatTime = input_detail::kNeverPressed;
+        float lastPressTime = input_detail::kNeverPressed;
+        float prevPressTime = input_detail::kNeverPressed;
+    };
+    ActionTiming* FindTiming(ActionId action) const;
+    ActionTiming& EnsureTiming(ActionId action) const;
 
     struct SequenceState {
         ActionId action = 0;
@@ -449,12 +479,12 @@ private:
     // Direct-mapped per-frame memo of action results: each action is resolved
     // once per frame instead of re-walking bindings on every query.
     struct ActionCacheEntry {
-        ActionId id = 0;
+        ActionId id = input_detail::kInvalidActionId;
         uint8_t flags = 0; // input_detail::kActionFlagDown / Pressed / Released
         uint32_t stamp = 0;
     };
-    static constexpr size_t ActionCacheSize = 64;
-    static constexpr size_t ActionCacheMask = ActionCacheSize - 1;
+    static constexpr size_t ActionCacheSize = input_detail::kActionSlotCount;
+    static constexpr size_t ActionCacheMask = input_detail::kActionSlotMask;
 
     bool m_keys[KeyCount] = {};
     bool m_prevKeys[KeyCount] = {};
@@ -479,6 +509,8 @@ private:
     void* m_relativeHwnd = nullptr;
     int m_relativeCenterX = 0;
     int m_relativeCenterY = 0;
+    int m_relativeLastX = 0;
+    int m_relativeLastY = 0;
 
     InputSettings m_settings;
     std::wstring m_text;
@@ -492,14 +524,19 @@ private:
     std::vector<const InputContext*> m_contextCache; // resolved stack, no string hashing
     mutable ActionCacheEntry m_actionCache[ActionCacheSize];
     mutable uint32_t m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
-    mutable std::unordered_map<ActionId, float> m_actionDownTime;
-    mutable std::unordered_map<ActionId, float> m_actionRepeatTime;
-    mutable std::unordered_map<ActionId, float> m_actionLastPressTime;
-    mutable std::unordered_map<ActionId, float> m_actionPrevPressTime;
-    std::unordered_map<ActionId, float> m_actionBuffers; // action -> expiry time
+    mutable ActionTiming m_actionTiming[input_detail::kActionSlotCount];
+    struct ActionBufferEntry {
+        ActionId id = input_detail::kInvalidActionId;
+        float expiry = 0.0f;
+    };
+    ActionBufferEntry m_actionBuffers[input_detail::kActionBufferCapacity];
     std::array<GamepadState, MaxGamepads> m_gamepads;
     uint32_t m_connectedMask = 0;
     uint32_t m_rumbleMask = 0; // pads with motors started (avoid needless driver calls)
+    float m_rumbleDuration[MaxGamepads] = {};
+    float m_rumbleElapsed[MaxGamepads] = {};
+    float m_rumbleLeft[MaxGamepads] = {};
+    float m_rumbleRight[MaxGamepads] = {};
     float m_gamepadRescan = 0.0f;
     uint8_t m_gamepadFailures[MaxGamepads] = {}; // tolerate transient XInput errors (e.g. rumble)
 
@@ -514,7 +551,7 @@ private:
 };
 
 // Human-readable names for rebinding UI / debug overlays.
-// KeyName returns nullptr for unknown virtual keys.
+// KeyName falls back to "VK_<code>" for unmapped virtual keys.
 const char* KeyName(uint32_t vk);
 const char* MouseButtonName(MouseButton button);
 const char* GamepadButtonName(GamepadButton button);
@@ -598,6 +635,8 @@ public:
     int RawMouseDX() const { return WithLock([](const Input& i) { return i.RawMouseDX(); }); }
     int RawMouseDY() const { return WithLock([](const Input& i) { return i.RawMouseDY(); }); }
     float WheelDelta() const { return WithLock([](const Input& i) { return i.WheelDelta(); }); }
+    bool AnyMouseButtonDown() const { return WithLock([](const Input& i) { return i.AnyMouseButtonDown(); }); }
+    int HeldMouseButtonCount() const { return WithLock([](const Input& i) { return i.HeldMouseButtonCount(); }); }
 
     // --- Text ---
     void SetText(const std::wstring& text) { WithLock([&text](Input& i) { i.SetText(text); }); }
@@ -623,7 +662,16 @@ public:
 
     // --- Contexts (names by value; use WithLock for InputContext access) ---
     void PushContext(const std::string& name) { WithLock([&name](Input& i) { i.PushContext(name); }); }
+    void PushContextUnique(const std::string& name) {
+        WithLock([&name](Input& i) { i.PushContextUnique(name); });
+    }
+    bool SetActiveContext(const std::string& name) {
+        return WithLock([&name](Input& i) { return i.SetActiveContext(name); });
+    }
     void PopContext() { WithLock([](Input& i) { i.PopContext(); }); }
+    bool PopContext(const std::string& name) {
+        return WithLock([&name](Input& i) { return i.PopContext(name); });
+    }
     void ClearContexts() { WithLock([](Input& i) { i.ClearContexts(); }); }
     bool RemoveContext(const std::string& name) { return WithLock([&name](Input& i) { return i.RemoveContext(name); }); }
     bool IsContextActive(const std::string& name) const {
@@ -731,6 +779,14 @@ public:
     }
     bool SetVibration(int index, float left, float right) {
         return WithLock([index, left, right](Input& i) { return i.SetVibration(index, left, right); });
+    }
+    bool SetVibrationTimed(int index, float left, float right, float duration) {
+        return WithLock([index, left, right, duration](Input& i) {
+            return i.SetVibrationTimed(index, left, right, duration);
+        });
+    }
+    bool IsVibrating(int index = 0) const {
+        return WithLock([index](const Input& i) { return i.IsVibrating(index); });
     }
     void StopVibration(int index = 0) { WithLock([index](Input& i) { i.StopVibration(index); }); }
     void StopAllVibration() { WithLock([](Input& i) { i.StopAllVibration(); }); }

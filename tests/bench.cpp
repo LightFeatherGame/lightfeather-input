@@ -212,8 +212,8 @@ int main() {
         ts.Reset();
     }
 
-    // --- v1.1.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.1.0");
+    // --- v1.2.0: event timestamps, global key queries, context management ---
+    assert(std::string(kInputVersion) == "1.2.0");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -329,6 +329,71 @@ int main() {
         assert(gp.AnyButtonDown());
         assert(std::abs(gp.LeftStickMagnitude() - 1.0f) < 0.0001f);
         assert(gp.RightStickMagnitude() == 0.0f);
+    }
+
+    // --- v1.2.0: mouse queries, context helpers, wheel/raw event values ---
+    {
+        Input m;
+        m.BeginFrame();
+        m.OnMouseDown((int)MouseButton::Left);
+        m.OnMouseDown((int)MouseButton::Right);
+        assert(m.AnyMouseButtonDown() && m.HeldMouseButtonCount() == 2);
+        m.OnMouseUp((int)MouseButton::Left);
+        assert(m.AnyMouseButtonDown() && m.HeldMouseButtonCount() == 1);
+        m.OnMouseUp((int)MouseButton::Right);
+        assert(!m.AnyMouseButtonDown() && m.HeldMouseButtonCount() == 0);
+
+        m.ClearEvents();
+        m.OnMouseWheel(120.0f);
+        m.UseRawMouse(true);
+        InputSettings ms; ms.mouseSensitivity = 2.0f; ms.invertMouseY = true;
+        m.SetSettings(ms);
+        m.OnRawMouseMove(3, 4);
+        std::vector<InputEvent> me;
+        m.PollEventsInto(me);
+        assert(me.size() == 2);
+        assert(me[0].type == InputEvent::Type::MouseWheel && me[0].delta == 120 && me[0].value == 120.0f);
+        assert(me[1].type == InputEvent::Type::MouseMove && me[1].x == 6 && me[1].y == -8);
+
+        m.AddContext("game").Bind(1, 'G');
+        m.AddContext("menu").Bind(2, 'M');
+        assert(m.SetActiveContext("menu"));
+        assert(m.ActiveContextName() == "menu" && m.IsContextActive("default") && m.ContextStackDepth() == 2);
+        m.PushContextUnique("menu");
+        assert(m.ContextStackDepth() == 2);
+        m.PushContext("game");
+        m.PushContext("menu");
+        assert(m.PopContext("game")); // pops "game" and everything above it
+        assert(m.ActiveContextName() == "menu" && m.ContextStackDepth() == 2);
+        assert(m.PopContext("menu"));
+        assert(m.ActiveContextName() == "default" && m.ContextStackDepth() == 1);
+        assert(!m.SetActiveContext("missing"));
+        assert(!m.PopContext("missing"));
+    }
+
+    // --- v1.2.0: flat action buffer / vibration state / radial setting ---
+    {
+        Input b;
+        b.BufferAction(1, 0.5f);
+        b.BufferAction(2, 0.1f);
+        assert(b.WasActionBuffered(1) && b.WasActionBuffered(2));
+        b.Tick(0.2f);
+        assert(b.WasActionBuffered(1) && !b.WasActionBuffered(2));
+        assert(b.ConsumeAction(1) && !b.ConsumeAction(1));
+        b.BufferAction(3, 1.0f);
+        b.ClearActionBuffers();
+        assert(!b.WasActionBuffered(3));
+
+        // Vibration calls are safe without a device; timed setter degrades to no-op/false.
+        assert(!b.IsVibrating(0));
+        b.StopAllVibration();
+
+        InputSettings gs;
+        gs.radialGamepadDeadZone = true;
+        gs.gamepadSensitivity = 99.0f;
+        b.SetSettings(gs);
+        assert(b.GetSettings().radialGamepadDeadZone == true);
+        assert(b.GetSettings().gamepadSensitivity <= input_detail::kMaxGamepadSensitivity);
     }
 
     // --- v1.1.0: ThreadSafeInput new forwarders ---

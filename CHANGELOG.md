@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.0] - 2026-12-26
+
+### Добавлено
+- `InputSettings::radialGamepadDeadZone` — радиальная мёртвая зона стиков (по величине вектора) с clamp до единичной длины.
+- `SetVibrationTimed(index, left, right, duration)` и `IsVibrating(index)`; таймер вибрации тикает в `Tick()` с линейным затуханием.
+- Запросы мыши: `AnyMouseButtonDown()`, `HeldMouseButtonCount()`.
+- Управление стеком контекстов: `PushContextUnique`, `SetActiveContext`, `PopContext(name)`.
+- `ThreadSafeInput` forwarders для новых методов.
+
+### Изменено
+- Горячий путь действий стал allocation-free: таймеры/двойные нажатия/повтор переведены на direct-mapped flat-слоты (256), буфер действий — на фиксированный массив (64).
+- `CaptureBinding` сканирует ring-buffer без heap-аллокаций.
+- Относительная мышь рецентрирует курсор только при заметном дрейфе (меньше syscalls).
+- События `MouseWheel`/raw `MouseMove` несут фактические дельты в `delta/value`/`x/y`.
+- `SetSettings` клампит `gamepadSensitivity` сверху; `RemoveContext` гарантирует наличие `default` в стеке.
+- Биндинги/clear на `Input` инвалидируют кэш действий; версия API/CMake — 1.2.0.
+
 ## [1.1.0] - 2026-12-26
 
 ### Добавлено

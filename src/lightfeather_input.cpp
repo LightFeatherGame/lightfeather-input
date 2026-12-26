@@ -281,13 +281,13 @@ void Input::Tick(float dt) {
             m_lastRepeatTime[i] = m_clock;
         }
     }
-    if (!m_actionBuffers.empty()) {
-        for (auto it = m_actionBuffers.begin(); it != m_actionBuffers.end();) {
-            if (m_clock >= it->second) it = m_actionBuffers.erase(it);
-            else ++it;
+    for (auto& b : m_actionBuffers) {
+        if (b.id != input_detail::kInvalidActionId && m_clock >= b.expiry) {
+            b.id = input_detail::kInvalidActionId;
         }
     }
     InvalidateActionCache();
+    UpdateVibration(dt);
     PollGamepads(dt);
 }
 
@@ -295,7 +295,9 @@ void Input::SetSettings(const InputSettings& s) {
     m_settings = s;
     m_settings.mouseSensitivity =
         (std::max)(input_detail::kMinMouseSensitivity, (std::min)(m_settings.mouseSensitivity, input_detail::kMaxMouseSensitivity));
-    m_settings.gamepadSensitivity = (std::max)(input_detail::kMinGamepadSensitivity, m_settings.gamepadSensitivity);
+    m_settings.gamepadSensitivity =
+        (std::max)(input_detail::kMinGamepadSensitivity,
+                   (std::min)(m_settings.gamepadSensitivity, input_detail::kMaxGamepadSensitivity));
     m_settings.gamepadDeadZone =
         (std::max)(input_detail::kMinDeadZone, (std::min)(m_settings.gamepadDeadZone, input_detail::kMaxDeadZone));
     if (m_settings.maxTextLength > 0 && m_text.size() > m_settings.maxTextLength) {
@@ -370,6 +372,19 @@ int Input::HeldKeyCount() const {
     return count;
 }
 
+bool Input::AnyMouseButtonDown() const {
+    for (int i = 0; i < MouseButtonCount; ++i) {
+        if (m_mouse[i]) return true;
+    }
+    return false;
+}
+
+int Input::HeldMouseButtonCount() const {
+    int count = 0;
+    for (int i = 0; i < MouseButtonCount; ++i) count += m_mouse[i] ? 1 : 0;
+    return count;
+}
+
 void Input::OnMouseDown(int button) {
     if (button < 0 || button >= MouseButtonCount) return;
     m_mouse[button] = true;
@@ -389,18 +404,25 @@ void Input::OnMouseMove(int x, int y) {
     const float invY = m_settings.invertMouseY ? input_detail::kInvertYScale : input_detail::kNormalYScale;
 
     if (m_relativeMouse && m_relativeHwnd) {
-        int dx = (int)((x - m_relativeCenterX) * sens);
-        int dy = (int)((y - m_relativeCenterY) * sens * invY);
+        int dx = (int)((x - m_relativeLastX) * sens);
+        int dy = (int)((y - m_relativeLastY) * sens * invY);
+        m_relativeLastX = x;
+        m_relativeLastY = y;
         // With raw input the WM_INPUT deltas are authoritative; don't double count.
         if (!m_useRawMouse) {
             m_mouseDX += dx;
             m_mouseDY += dy;
+            PushEvent(InputEvent::Type::MouseMove, 0, dx, dy);
         }
         m_mouseX = m_relativeCenterX;
         m_mouseY = m_relativeCenterY;
-        SetCursorPos(m_relativeCenterX, m_relativeCenterY);
-        // Raw input already queued an accurate MouseMove event.
-        if (!m_useRawMouse) PushEvent(InputEvent::Type::MouseMove, 0, dx, dy);
+        // Avoid a SetCursorPos syscall per event; recenter only after drift.
+        if (std::abs(x - m_relativeCenterX) > input_detail::kRelativeRecenterSlop ||
+            std::abs(y - m_relativeCenterY) > input_detail::kRelativeRecenterSlop) {
+            SetCursorPos(m_relativeCenterX, m_relativeCenterY);
+            m_relativeLastX = m_relativeCenterX;
+            m_relativeLastY = m_relativeCenterY;
+        }
         return;
     }
 
@@ -415,16 +437,18 @@ void Input::OnMouseMove(int x, int y) {
 
 void Input::OnMouseWheel(float delta) {
     m_wheelDelta += delta;
-    PushEvent(InputEvent::Type::MouseWheel, 0, 0, 0, (int)delta);
+    PushEvent(InputEvent::Type::MouseWheel, 0, 0, 0, (int)delta, delta);
 }
 
 void Input::OnRawMouseMove(int dx, int dy) {
     if (!m_useRawMouse) return;
     const float sens = m_settings.mouseSensitivity;
     const float invY = m_settings.invertMouseY ? input_detail::kInvertYScale : input_detail::kNormalYScale;
-    m_rawDX += (int)(dx * sens);
-    m_rawDY += (int)(dy * sens * invY);
-    PushEvent(InputEvent::Type::MouseMove, 0, dx, dy);
+    const int sx = (int)(dx * sens);
+    const int sy = (int)(dy * sens * invY);
+    m_rawDX += sx;
+    m_rawDY += sy;
+    PushEvent(InputEvent::Type::MouseMove, 0, sx, sy);
 }
 
 void Input::EnableRelativeMouse(void* hwnd, bool enable) {
@@ -435,6 +459,8 @@ void Input::EnableRelativeMouse(void* hwnd, bool enable) {
         m_relativeCenterX = (rect.left + rect.right) / kWindowRectCenterDivisor;
         m_relativeCenterY = (rect.top + rect.bottom) / kWindowRectCenterDivisor;
         m_relativeHwnd = hwnd;
+        m_relativeLastX = m_relativeCenterX;
+        m_relativeLastY = m_relativeCenterY;
         // ShowCursor is a counter: hide/show only on transitions, otherwise
         // repeated calls (e.g. on WM_SIZE) leave the cursor hidden forever.
         if (!m_relativeMouse) {
@@ -547,11 +573,33 @@ void Input::PushContext(const std::string& name) {
     }
 }
 
+void Input::PushContextUnique(const std::string& name) {
+    if (!IsContextActive(name)) PushContext(name);
+}
+
+bool Input::SetActiveContext(const std::string& name) {
+    if (m_contexts.find(name) == m_contexts.end()) return false;
+    m_contextStack.resize(kMinContextStackDepth);
+    m_contextStack[0] = kDefaultContextName;
+    m_contextStack.push_back(name);
+    RebuildContextCache();
+    return true;
+}
+
 void Input::PopContext() {
     if (m_contextStack.size() > kMinContextStackDepth) {
         m_contextStack.pop_back();
         RebuildContextCache();
     }
+}
+
+bool Input::PopContext(const std::string& name) {
+    auto it = std::find(m_contextStack.begin(), m_contextStack.end(), name);
+    if (it == m_contextStack.end()) return false;
+    m_contextStack.erase(it, m_contextStack.end());
+    if (m_contextStack.empty()) m_contextStack.push_back(kDefaultContextName);
+    RebuildContextCache();
+    return true;
 }
 
 void Input::ClearContexts() {
@@ -587,25 +635,39 @@ const InputContext* Input::FindContextForAction(ActionId action) const {
     return nullptr;
 }
 
-void Input::Bind(ActionId action, uint32_t vk) { AddContext(kDefaultContextName).Bind(action, vk); }
-void Input::Bind(ActionId action, MouseButton button) { AddContext(kDefaultContextName).Bind(action, button); }
-void Input::Bind(ActionId action, GamepadButton button) { AddContext(kDefaultContextName).Bind(action, button); }
+void Input::Bind(ActionId action, uint32_t vk) { AddContext(kDefaultContextName).Bind(action, vk); InvalidateActionCache(); }
+void Input::Bind(ActionId action, MouseButton button) { AddContext(kDefaultContextName).Bind(action, button); InvalidateActionCache(); }
+void Input::Bind(ActionId action, GamepadButton button) { AddContext(kDefaultContextName).Bind(action, button); InvalidateActionCache(); }
 void Input::Bind(ActionId action, GamepadTrigger trigger, float threshold) {
     AddContext(kDefaultContextName).Bind(action, trigger, threshold);
+    InvalidateActionCache();
 }
 void Input::BindAxis(ActionId action, GamepadAxis axis, float threshold, float direction) {
     AddContext(kDefaultContextName).BindAxis(action, axis, threshold, direction);
+    InvalidateActionCache();
 }
 void Input::BindChord(ActionId action, const std::vector<uint32_t>& keys) {
     AddContext(kDefaultContextName).BindChord(action, keys);
+    InvalidateActionCache();
 }
-void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); }
+void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); InvalidateActionCache(); }
 
 void Input::InvalidateActionCache() const {
     if (++m_actionCacheStamp == 0) {
         m_actionCacheStamp = input_detail::kInitialActionCacheStamp;
         for (auto& e : m_actionCache) e.stamp = 0;
     }
+}
+
+Input::ActionTiming* Input::FindTiming(ActionId action) const {
+    ActionTiming& e = m_actionTiming[action & input_detail::kActionSlotMask];
+    return e.id == action ? &e : nullptr;
+}
+
+Input::ActionTiming& Input::EnsureTiming(ActionId action) const {
+    ActionTiming& e = m_actionTiming[action & input_detail::kActionSlotMask];
+    if (e.id != action) e = ActionTiming{ action, kNeverPressed, kNeverPressed, kNeverPressed, kNeverPressed };
+    return e;
 }
 
 uint8_t Input::ActionFlags(ActionId action) const {
@@ -624,18 +686,19 @@ uint8_t Input::ActionFlags(ActionId action) const {
         }
     }
     // Keep hold/repeat/double-press timers tied to real edges, not to the first query.
-    if (flags & ToMask(ActionFlag::Pressed)) {
-        m_actionDownTime[action] = m_clock;
-        const auto prev = m_actionLastPressTime.find(action);
-        m_actionPrevPressTime[action] = prev == m_actionLastPressTime.end() ? kNeverPressed : prev->second;
-        m_actionLastPressTime[action] = m_clock;
-    } else if ((flags & ToMask(ActionFlag::Down)) &&
-               m_actionDownTime.find(action) == m_actionDownTime.end()) {
-        m_actionDownTime[action] = m_clock;
-    }
-    if (!(flags & ToMask(ActionFlag::Down))) {
-        m_actionDownTime.erase(action);
-        m_actionRepeatTime.erase(action);
+    if (flags & (ToMask(ActionFlag::Pressed) | ToMask(ActionFlag::Down))) {
+        ActionTiming& t = EnsureTiming(action);
+        if (flags & ToMask(ActionFlag::Pressed)) {
+            t.downTime = m_clock;
+            t.repeatTime = kNeverPressed;
+            t.prevPressTime = t.lastPressTime;
+            t.lastPressTime = m_clock;
+        } else if (t.downTime < kNoPreviousPress) {
+            t.downTime = m_clock;
+        }
+    } else if (ActionTiming* t = FindTiming(action)) {
+        t->downTime = kNeverPressed;
+        t->repeatTime = kNeverPressed;
     }
     slot.id = action;
     slot.flags = flags;
@@ -725,17 +788,15 @@ void Input::UpdateSequences(uint32_t vk) {
 
 float Input::ActionHoldTime(ActionId action) const {
     if (!IsActionDown(action)) return 0.0f; // timers are cleared by ActionFlags
-    auto it = m_actionDownTime.find(action);
-    return it == m_actionDownTime.end() ? 0.0f : m_clock - it->second;
+    const ActionTiming* t = FindTiming(action);
+    return t ? m_clock - t->downTime : 0.0f;
 }
 
 bool Input::WasActionDoublePressed(ActionId action, float window) const {
     if (!(ActionFlags(action) & ToMask(ActionFlag::Pressed))) return false;
-    const auto prev = m_actionPrevPressTime.find(action);
-    if (prev == m_actionPrevPressTime.end() || prev->second < kNoPreviousPress) return false;
-    const auto last = m_actionLastPressTime.find(action);
-    if (last == m_actionLastPressTime.end()) return false;
-    return (last->second - prev->second) <= window;
+    const ActionTiming* t = FindTiming(action);
+    return t && t->prevPressTime >= kNoPreviousPress &&
+           (t->lastPressTime - t->prevPressTime) <= window;
 }
 
 bool Input::ActionRepeated(ActionId action, float initialDelay, float repeatInterval) const {
@@ -743,36 +804,58 @@ bool Input::ActionRepeated(ActionId action, float initialDelay, float repeatInte
     if (repeatInterval < kMinActionRepeatInterval) repeatInterval = kMinActionRepeatInterval;
     const float hold = ActionHoldTime(action);
     if (hold < initialDelay) return false;
-    auto it = m_actionRepeatTime.find(action);
-    if (it == m_actionRepeatTime.end() || m_clock >= it->second) {
-        m_actionRepeatTime[action] = m_clock + repeatInterval;
+    ActionTiming& t = EnsureTiming(action);
+    if (t.repeatTime < kNoPreviousPress || m_clock >= t.repeatTime) {
+        t.repeatTime = m_clock + repeatInterval;
         return true;
     }
     return false;
 }
 
 void Input::BufferAction(ActionId action, float window) {
-    m_actionBuffers[action] = m_clock + (window > 0.0f ? window : 0.0f);
+    const float expiry = m_clock + (window > 0.0f ? window : 0.0f);
+    for (auto& b : m_actionBuffers) {
+        if (b.id == action) { b.expiry = expiry; return; }
+    }
+    for (auto& b : m_actionBuffers) {
+        if (b.id == input_detail::kInvalidActionId) { b.id = action; b.expiry = expiry; return; }
+    }
+    // Full: overwrite the entry with the soonest expiry.
+    auto* oldest = &m_actionBuffers[0];
+    for (auto& b : m_actionBuffers) {
+        if (b.expiry < oldest->expiry) oldest = &b;
+    }
+    oldest->id = action;
+    oldest->expiry = expiry;
 }
 
 bool Input::WasActionBuffered(ActionId action) const {
-    auto it = m_actionBuffers.find(action);
-    return it != m_actionBuffers.end() && m_clock < it->second;
+    for (const auto& b : m_actionBuffers) {
+        if (b.id == action) return m_clock < b.expiry;
+    }
+    return false;
 }
 
 bool Input::ConsumeAction(ActionId action) {
-    if (!WasActionBuffered(action)) return false;
-    m_actionBuffers.erase(action);
-    return true;
+    for (auto& b : m_actionBuffers) {
+        if (b.id == action && m_clock < b.expiry) {
+            b.id = input_detail::kInvalidActionId;
+            return true;
+        }
+    }
+    return false;
 }
 
 float Input::BufferedActionRemaining(ActionId action) const {
-    auto it = m_actionBuffers.find(action);
-    if (it == m_actionBuffers.end() || m_clock >= it->second) return 0.0f;
-    return it->second - m_clock;
+    for (const auto& b : m_actionBuffers) {
+        if (b.id == action) return m_clock < b.expiry ? b.expiry - m_clock : 0.0f;
+    }
+    return 0.0f;
 }
 
-void Input::ClearActionBuffers() { m_actionBuffers.clear(); }
+void Input::ClearActionBuffers() {
+    for (auto& b : m_actionBuffers) b.id = input_detail::kInvalidActionId;
+}
 
 std::string Input::SerializeBindings() const {
     // Sorted output: stable diffs and reproducible configs (unordered_map order
@@ -866,49 +949,40 @@ bool Input::LoadBindings(const std::string& path) {
 }
 
 bool Input::CaptureBinding(Binding& out) {
-    // Rebindings are rare, so a temporary copy keeps the ring buffer simple.
-    std::vector<InputEvent> events;
-    events.reserve(m_eventCount);
-    PollEventsInto(events);
-
+    // Scan the ring without heap allocation (rare path, but keeps the no-alloc story).
     size_t consumed = 0;
     bool found = false;
-    for (size_t i = 0; i < events.size() && !found; ++i) {
-        const auto& ev = events[i];
+    Binding candidate;
+    for (size_t i = 0; i < m_eventCount && !found; ++i) {
+        const auto& ev = m_eventBuffer[(m_eventHead + i) % EventCapacity];
         switch (ev.type) {
         case InputEvent::Type::KeyDown:
-            out = { Binding::Source::Key, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
-            consumed = i + 1;
-            found = true;
-            break;
+            candidate = { Binding::Source::Key, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
+            consumed = i + 1; found = true; break;
         case InputEvent::Type::MouseDown:
-            out = { Binding::Source::Mouse, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
-            consumed = i + 1;
-            found = true;
-            break;
+            candidate = { Binding::Source::Mouse, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
+            consumed = i + 1; found = true; break;
         case InputEvent::Type::GamepadButtonDown:
-            out = { Binding::Source::Gamepad, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
-            consumed = i + 1;
-            found = true;
-            break;
+            candidate = { Binding::Source::Gamepad, ev.code, input_detail::kAxisMin, input_detail::kDirectionPositive };
+            consumed = i + 1; found = true; break;
         case InputEvent::Type::GamepadAxis:
             if (std::abs(ev.value) >= kAxisCaptureThreshold) {
-                out = { Binding::Source::Axis, ev.code, kAxisCaptureThreshold,
-                        ev.value >= input_detail::kAxisMin ? input_detail::kDirectionPositive : input_detail::kDirectionNegative };
-                consumed = i + 1;
-                found = true;
+                candidate = { Binding::Source::Axis, ev.code, kAxisCaptureThreshold,
+                              ev.value >= input_detail::kAxisMin ? input_detail::kDirectionPositive
+                                                                 : input_detail::kDirectionNegative };
+                consumed = i + 1; found = true;
             }
             break;
         default:
             break;
         }
     }
-    // Put unconsumed events back (everything on failure, the tail on success).
-    for (size_t i = found ? consumed : 0; i < events.size(); ++i) {
-        const auto& ev = events[i];
-        PushEvent(ev.type, ev.code, ev.x, ev.y, ev.delta, ev.value);
-    }
-    return found;
+    if (!found) return false;
+    out = candidate;
+    // Drop consumed prefix; keep tail.
+    m_eventHead = (m_eventHead + consumed) % EventCapacity;
+    m_eventCount -= consumed;
+    return true;
 }
 
 std::vector<Input::BindingConflict> Input::FindBindingConflicts() const {
@@ -1023,16 +1097,14 @@ void Input::Reset() {
         m_lastPressTime[i] = kNeverPressed;
         m_prevPressTime[i] = kNeverPressed;
     }
-    m_actionDownTime.clear();
-    m_actionRepeatTime.clear();
-    m_actionLastPressTime.clear();
-    m_actionPrevPressTime.clear();
-    m_actionBuffers.clear();
+    for (auto& t : m_actionTiming) t = ActionTiming{};
+    for (auto& b : m_actionBuffers) b = ActionBufferEntry{};
     std::memset(m_mouse, 0, sizeof(m_mouse));
     std::memset(m_prevMouse, 0, sizeof(m_prevMouse));
     m_mouseX = m_mouseY = m_mouseDX = m_mouseDY = 0;
     m_rawDX = m_rawDY = 0;
     m_wheelDelta = 0.0f;
+    m_relativeLastX = m_relativeLastY = 0;
     m_text.clear();
     m_textCursor = 0;
     for (auto& seq : m_sequences) {
@@ -1046,6 +1118,10 @@ void Input::Reset() {
     m_connectedMask = 0;
     m_gamepadRescan = 0.0f;
     for (auto& f : m_gamepadFailures) f = 0;
+    for (int i = 0; i < MaxGamepads; ++i) {
+        m_rumbleDuration[i] = 0.0f; m_rumbleElapsed[i] = 0.0f;
+        m_rumbleLeft[i] = 0.0f; m_rumbleRight[i] = 0.0f;
+    }
     m_diPrevButtons = 0;
     m_diConnected = false;
     m_diPlaystation = false;

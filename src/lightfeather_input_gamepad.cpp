@@ -205,6 +205,26 @@ float NormalizeStick(int16_t v, float deadZone, float sensitivity) {
                              (std::abs(f) - deadZone) / (input_detail::kAxisMax - deadZone) * sensitivity);
 }
 
+void NormalizeStickRadial(int16_t xRaw, int16_t yRaw, float deadZone, float sensitivity,
+                          float& outX, float& outY) {
+    deadZone = (std::max)(input_detail::kMinDeadZone, (std::min)(deadZone, input_detail::kMaxDeadZone));
+    sensitivity = (std::max)(input_detail::kMinGamepadSensitivity,
+                             (std::min)(sensitivity, input_detail::kMaxGamepadSensitivity));
+    const float x = (float)xRaw / kStickFullScale;
+    const float y = (float)yRaw / kStickFullScale;
+    const float mag = std::sqrt(x * x + y * y);
+    if (mag <= deadZone || mag <= 0.00001f) {
+        outX = input_detail::kAxisMin;
+        outY = input_detail::kAxisMin;
+        return;
+    }
+    const float scaled = (std::min)(input_detail::kAxisMax,
+                                    ((mag - deadZone) / (input_detail::kAxisMax - deadZone)) * sensitivity);
+    const float k = scaled / mag;
+    outX = x * k;
+    outY = y * k;
+}
+
 float SliderToUnit(LONG v) {
     return ClampUnit(((float)v + kSliderOffset) / kSliderFullScale);
 }
@@ -297,23 +317,72 @@ float Input::GamepadAxisValue(GamepadAxis axis, int index) const {
 bool Input::SetVibration(int index, float leftMotor, float rightMotor) {
     const auto& api = XInput();
     if (!api.setState || index < 0 || index >= MaxGamepads) return false;
+    leftMotor = (std::max)(input_detail::kAxisMin, (std::min)(leftMotor, input_detail::kAxisMax));
+    rightMotor = (std::max)(input_detail::kAxisMin, (std::min)(rightMotor, input_detail::kAxisMax));
     XPadVibration vib;
-    vib.wLeftMotorSpeed = (uint16_t)((std::max)(input_detail::kAxisMin,
-                                                (std::min)(leftMotor, input_detail::kAxisMax)) * kMotorScale);
-    vib.wRightMotorSpeed = (uint16_t)((std::max)(input_detail::kAxisMin,
-                                                 (std::min)(rightMotor, input_detail::kAxisMax)) * kMotorScale);
+    vib.wLeftMotorSpeed = (uint16_t)(leftMotor * kMotorScale);
+    vib.wRightMotorSpeed = (uint16_t)(rightMotor * kMotorScale);
     const bool ok = api.setState((DWORD)index, &vib) == kXInputSuccess;
     if (ok) {
         const uint32_t bit = 1u << index;
         if (leftMotor > 0.0f || rightMotor > 0.0f) m_rumbleMask |= bit;
         else m_rumbleMask &= ~bit;
+        m_rumbleDuration[index] = 0.0f;
+        m_rumbleElapsed[index] = 0.0f;
+        m_rumbleLeft[index] = leftMotor;
+        m_rumbleRight[index] = rightMotor;
     }
     return ok;
+}
+
+bool Input::SetVibrationTimed(int index, float leftMotor, float rightMotor, float duration) {
+    if (index < 0 || index >= MaxGamepads) return false;
+    if (duration <= 0.0f) return SetVibration(index, 0.0f, 0.0f);
+    const bool ok = SetVibration(index, leftMotor, rightMotor);
+    if (ok) {
+        m_rumbleDuration[index] = duration;
+        m_rumbleElapsed[index] = 0.0f;
+        m_rumbleLeft[index] = leftMotor;
+        m_rumbleRight[index] = rightMotor;
+    }
+    return ok;
+}
+
+bool Input::IsVibrating(int index) const {
+    if (index < 0 || index >= MaxGamepads) return false;
+    return (m_rumbleMask & (1u << index)) != 0;
+}
+
+void Input::UpdateVibration(float dt) {
+    if (m_rumbleMask == 0) return;
+    const auto& api = XInput();
+    if (!api.setState) return;
+    for (int i = 0; i < MaxGamepads; ++i) {
+        const uint32_t bit = 1u << i;
+        if (!(m_rumbleMask & bit) || m_rumbleDuration[i] <= 0.0f) continue;
+        m_rumbleElapsed[i] += dt;
+        if (m_rumbleElapsed[i] >= m_rumbleDuration[i]) {
+            SetVibration(i, 0.0f, 0.0f);
+            continue;
+        }
+        const float t = 1.0f - (m_rumbleElapsed[i] / m_rumbleDuration[i]);
+        XPadVibration vib;
+        vib.wLeftMotorSpeed = (uint16_t)(m_rumbleLeft[i] * t * kMotorScale);
+        vib.wRightMotorSpeed = (uint16_t)(m_rumbleRight[i] * t * kMotorScale);
+        if (api.setState((DWORD)i, &vib) != kXInputSuccess) {
+            m_rumbleMask &= ~bit;
+            m_rumbleDuration[i] = 0.0f;
+        }
+    }
 }
 
 void Input::StopAllVibration() {
     for (int i = 0; i < MaxGamepads; ++i) {
         if (m_rumbleMask & (1u << i)) SetVibration(i, 0.0f, 0.0f);
+        m_rumbleDuration[i] = 0.0f;
+        m_rumbleElapsed[i] = 0.0f;
+        m_rumbleLeft[i] = 0.0f;
+        m_rumbleRight[i] = 0.0f;
     }
     m_rumbleMask = 0;
 }
@@ -423,10 +492,17 @@ void Input::PollDirectInput(bool rescan) {
 
     gp.connected = true;
     gp.buttons = buttons;
-    gp.leftX  = NormalizeStick((int16_t)js.lX, dz, sens);
-    gp.leftY  = NormalizeStick((int16_t)js.lY, dz, sens) * diYSign;
-    gp.rightX = NormalizeStick((int16_t)js.lZ, dz, sens);
-    gp.rightY = NormalizeStick((int16_t)js.lRz, dz, sens) * diYSign;
+    if (m_settings.radialGamepadDeadZone) {
+        NormalizeStickRadial((int16_t)js.lX, (int16_t)js.lY, dz, sens, gp.leftX, gp.leftY);
+        NormalizeStickRadial((int16_t)js.lZ, (int16_t)js.lRz, dz, sens, gp.rightX, gp.rightY);
+        gp.leftY *= diYSign;
+        gp.rightY *= diYSign;
+    } else {
+        gp.leftX  = NormalizeStick((int16_t)js.lX, dz, sens);
+        gp.leftY  = NormalizeStick((int16_t)js.lY, dz, sens) * diYSign;
+        gp.rightX = NormalizeStick((int16_t)js.lZ, dz, sens);
+        gp.rightY = NormalizeStick((int16_t)js.lRz, dz, sens) * diYSign;
+    }
     gp.leftTrigger = SliderToUnit(js.rglSlider[kLeftSliderIndex]);
     gp.rightTrigger = SliderToUnit(js.rglSlider[kRightSliderIndex]);
     if (m_diPlaystation) {
@@ -515,10 +591,17 @@ void Input::PollGamepads(float dt) {
         if (!wasConnected) PushEvent(InputEvent::Type::GamepadConnected, 0, i);
 
         gp.buttons = MapXInputButtons(state.Gamepad.wButtons);
-        gp.leftX  = NormalizeStick(state.Gamepad.sThumbLX, dz, sens);
-        gp.leftY  = NormalizeStick(state.Gamepad.sThumbLY, dz, sens) * ySign;
-        gp.rightX = NormalizeStick(state.Gamepad.sThumbRX, dz, sens);
-        gp.rightY = NormalizeStick(state.Gamepad.sThumbRY, dz, sens) * ySign;
+        if (m_settings.radialGamepadDeadZone) {
+            NormalizeStickRadial(state.Gamepad.sThumbLX, state.Gamepad.sThumbLY, dz, sens, gp.leftX, gp.leftY);
+            NormalizeStickRadial(state.Gamepad.sThumbRX, state.Gamepad.sThumbRY, dz, sens, gp.rightX, gp.rightY);
+            gp.leftY *= ySign;
+            gp.rightY *= ySign;
+        } else {
+            gp.leftX  = NormalizeStick(state.Gamepad.sThumbLX, dz, sens);
+            gp.leftY  = NormalizeStick(state.Gamepad.sThumbLY, dz, sens) * ySign;
+            gp.rightX = NormalizeStick(state.Gamepad.sThumbRX, dz, sens);
+            gp.rightY = NormalizeStick(state.Gamepad.sThumbRY, dz, sens) * ySign;
+        }
         gp.leftTrigger  = state.Gamepad.bLeftTrigger / kByteAxisScale;
         gp.rightTrigger = state.Gamepad.bRightTrigger / kByteAxisScale;
 
