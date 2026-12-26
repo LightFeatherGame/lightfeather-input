@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.5.6] - 2026-12-26
+
+### Fixed
+- `ClearAction()` теперь очищает stale timing/buffer состояние действия (hold/repeat/double-press/buffer).
+- `ClearAllBindings()` сбрасывает action-state (timings/buffers/cache), чтобы не оставлять устаревшие состояния.
+
+### Changed
+- Версия API/CMake обновлена до 1.5.6.
+
 ## [1.5.5] - 2026-12-26
 
 ### Changed

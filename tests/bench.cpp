@@ -213,7 +213,7 @@ int main() {
     }
 
     // --- v1.2.0: event timestamps, global key queries, context management ---
-    assert(std::string(kInputVersion) == "1.5.5");
+    assert(std::string(kInputVersion) == "1.5.6");
     {
         Input e;
         e.BeginFrame(0.25f);
@@ -418,6 +418,23 @@ int main() {
         c.OnKeyDown(VK_RETURN);
         c.OnKeyDown('W');
         assert(!c.IsActionDown(1) && !c.IsActionDown(2));
+    }
+
+    // --- v1.5.6: ClearAction clears stale action timing/buffer state ---
+    {
+        Input c;
+        c.Bind(10, 'Q');
+        c.BeginFrame(); c.OnKeyDown('Q');
+        assert(c.ActionPressed(10));
+        c.BeginFrame(); // move to held state
+        c.Tick(1.0f);
+        assert(c.IsActionDown(10)); // evaluates flags, updates timing
+        assert(c.ActionHoldTime(10) >= 0.9f);
+        c.BufferAction(10, 1.0f);
+        assert(c.WasActionBuffered(10));
+        c.ClearAction(10);
+        assert(c.ActionHoldTime(10) == 0.0f);
+        assert(!c.WasActionBuffered(10));
     }
 
     // --- v1.5.2: mouse delta clear / gamepad any-button-pressed helper ---

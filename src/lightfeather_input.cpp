@@ -787,7 +787,11 @@ void Input::Bind(ActionId action, const Binding& binding) {
     AddContext(kDefaultContextName).Bind(action, binding);
     InvalidateActionCache();
 }
-void Input::ClearAction(ActionId action) { AddContext(kDefaultContextName).ClearAction(action); InvalidateActionCache(); }
+void Input::ClearAction(ActionId action) {
+    AddContext(kDefaultContextName).ClearAction(action);
+    ClearActionState(action);
+    InvalidateActionCache();
+}
 void Input::SetBindings(ActionId action, const std::vector<Binding>& bindings) {
     AddContext(kDefaultContextName).SetBindings(action, bindings);
     InvalidateActionCache();
@@ -801,7 +805,7 @@ void Input::ClearBindings() { AddContext(kDefaultContextName).Clear(); Invalidat
 void Input::ClearAllBindings() {
     for (auto& kv : m_contexts) kv.second.Clear();
     m_sequences.clear();
-    InvalidateActionCache();
+    ResetActionState();
 }
 
 void Input::InvalidateActionCache() const {
@@ -848,6 +852,15 @@ void Input::ClearTiming(ActionId action) const {
     if (ActionTiming* t = FindTiming(action)) {
         t->downTime = kNeverPressed;
         t->repeatTime = kNeverPressed;
+        t->lastPressTime = kNeverPressed;
+        t->prevPressTime = kNeverPressed;
+    }
+}
+
+void Input::ClearActionState(ActionId action) {
+    ClearTiming(action);
+    for (auto& b : m_actionBuffers) {
+        if (b.id == action) b = ActionBufferEntry{};
     }
 }
 
